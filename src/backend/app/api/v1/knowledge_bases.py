@@ -32,9 +32,21 @@ async def list_knowledge_bases(session: AsyncSession = Depends(get_async_session
         select(KnowledgeBase).order_by(KnowledgeBase.created_at.desc())
     )
     kbs = result.scalars().all()
+    # Batch count documents per knowledge base
+    kb_ids = [kb.id for kb in kbs]
+    counts: dict = {}
+    if kb_ids:
+        count_query = (
+            select(KnowledgeBaseDocument.knowledge_base_id, func.count().label("cnt"))
+            .where(KnowledgeBaseDocument.knowledge_base_id.in_(kb_ids))
+            .group_by(KnowledgeBaseDocument.knowledge_base_id)
+        )
+        count_result = await session.execute(count_query)
+        counts = {row.knowledge_base_id: row.cnt for row in count_result}
     return [
         KnowledgeBaseResponse(
-            id=kb.id, name=kb.name, description=kb.description, document_count=0,
+            id=kb.id, name=kb.name, description=kb.description,
+            document_count=counts.get(kb.id, 0),
             created_at=kb.created_at, updated_at=kb.updated_at,
         )
         for kb in kbs
@@ -67,8 +79,12 @@ async def update_knowledge_base(kb_id: uuid.UUID, body: KnowledgeBaseUpdate, ses
         kb.description = body.description
     kb.updated_at = datetime.now(timezone.utc)
     await session.flush()
+    count_result = await session.execute(
+        select(func.count()).select_from(KnowledgeBaseDocument).where(KnowledgeBaseDocument.knowledge_base_id == kb_id)
+    )
+    doc_count = count_result.scalar() or 0
     return KnowledgeBaseResponse(
-        id=kb.id, name=kb.name, description=kb.description, document_count=0,
+        id=kb.id, name=kb.name, description=kb.description, document_count=doc_count,
         created_at=kb.created_at, updated_at=kb.updated_at,
     )
 
