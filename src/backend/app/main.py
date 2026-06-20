@@ -46,6 +46,17 @@ async def lifespan(application: FastAPI):
             exc_info=True,
         )
 
+    # Startup: Neo4j graph database
+    try:
+        from app.core.neo4j import Neo4jClient
+
+        neo4j = Neo4jClient()
+        await neo4j.ensure_indexes()
+        application.state.neo4j = neo4j
+        logger.info("Neo4j connected and indexes ensured")
+    except Exception:
+        logger.warning("Neo4j not available — graph features disabled", exc_info=True)
+
     yield
     # Shutdown: nothing to clean up
 
