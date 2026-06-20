@@ -1,17 +1,15 @@
 import csv
 import io
-import uuid
-
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select, func
+from sqlalchemy import and_, case, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_async_session
 from app.models.conversation import Conversation, Message
 from app.models.knowledge_base import KnowledgeBase
 from app.schemas.phase03 import (
-    FeedbackReport, FeedbackByKB, RecentNotUseful, ChatHistorySearchParams,
+    FeedbackReport, FeedbackByKB, RecentNotUseful,
 )
 
 router = APIRouter()
@@ -28,33 +26,30 @@ async def feedback_report(session: AsyncSession = Depends(get_async_session)):
     not_useful = not_useful_r.scalar() or 0
     useful_rate = round(useful / total_fb, 3) if total_fb > 0 else 0.0
 
-    # By KB
-    # Get messages with feedback, join through conversations to KBs
-    kb_stats = []
-    kbs_result = await session.execute(select(KnowledgeBase))
-    kbs = kbs_result.scalars().all()
-    for kb in kbs:
-        conv_ids_result = await session.execute(
-            select(Conversation.id).where(Conversation.knowledge_base_id == kb.id)
+    # Per-KB feedback breakdown — single query (avoids N+1)
+    kb_feedback_query = await session.execute(
+        select(
+            KnowledgeBase.id,
+            KnowledgeBase.name,
+            func.count(case((Message.feedback == "useful", 1))).label("useful"),
+            func.count(case((Message.feedback == "not_useful", 1))).label("not_useful"),
         )
-        conv_ids = [r[0] for r in conv_ids_result]
-        if not conv_ids:
-            continue
-        kb_useful = await session.execute(
-            select(func.count()).select_from(Message)
-            .where(Message.conversation_id.in_(conv_ids), Message.feedback == "useful")
+        .select_from(Message)
+        .join(Conversation, Message.conversation_id == Conversation.id)
+        .join(KnowledgeBase, Conversation.knowledge_base_id == KnowledgeBase.id)
+        .where(Message.feedback.isnot(None))
+        .group_by(KnowledgeBase.id, KnowledgeBase.name)
+    )
+    kb_stats = [
+        FeedbackByKB(
+            kb_id=row[0],
+            kb_name=row[1],
+            useful=row[2],
+            not_useful=row[3],
+            rate=round(row[2] / (row[2] + row[3]), 3) if (row[2] + row[3]) > 0 else 0.0,
         )
-        kb_not_useful = await session.execute(
-            select(func.count()).select_from(Message)
-            .where(Message.conversation_id.in_(conv_ids), Message.feedback == "not_useful")
-        )
-        u = kb_useful.scalar() or 0
-        nu = kb_not_useful.scalar() or 0
-        kb_stats.append(FeedbackByKB(
-            kb_id=kb.id, kb_name=kb.name,
-            useful=u, not_useful=nu,
-            rate=round(u / (u + nu), 3) if (u + nu) > 0 else 0.0,
-        ))
+        for row in kb_feedback_query
+    ]
 
     # Recent not_useful
     recent_result = await session.execute(
@@ -64,22 +59,44 @@ async def feedback_report(session: AsyncSession = Depends(get_async_session)):
         .order_by(Message.created_at.desc())
         .limit(10)
     )
-    recent = []
-    for msg, conv in recent_result:
-        # Find the user message before this one
-        prev_result = await session.execute(
-            select(Message.content)
-            .where(Message.conversation_id == conv.id, Message.role == "user")
-            .order_by(Message.created_at.desc())
-            .limit(1)
+    rows = [(msg, conv) for msg, conv in recent_result]
+
+    # Fetch latest user message per conversation in one batch query (avoids N+1)
+    conv_ids = [conv.id for _, conv in rows]
+    user_msgs: dict = {}
+    if conv_ids:
+        subq = (
+            select(
+                Message.conversation_id,
+                func.max(Message.created_at).label("max_ts"),
+            )
+            .where(Message.role == "user", Message.conversation_id.in_(conv_ids))
+            .group_by(Message.conversation_id)
+            .subquery()
         )
-        question = prev_result.scalar() or ""
-        recent.append(RecentNotUseful(
+        user_result = await session.execute(
+            select(Message)
+            .join(
+                subq,
+                and_(
+                    Message.conversation_id == subq.c.conversation_id,
+                    Message.created_at == subq.c.max_ts,
+                ),
+            )
+            .where(Message.role == "user")
+        )
+        for um in user_result.scalars():
+            user_msgs[um.conversation_id] = um.content
+
+    recent = [
+        RecentNotUseful(
             message_id=msg.id,
-            question=question,
+            question=user_msgs.get(conv.id, ""),
             answer_preview=msg.content[:200],
-            created_at=str(msg.created_at),
-        ))
+            created_at=msg.created_at.isoformat(),
+        )
+        for msg, conv in rows
+    ]
 
     return FeedbackReport(
         total_feedback=total_fb,
@@ -101,7 +118,7 @@ async def feedback_csv(session: AsyncSession = Depends(get_async_session)):
     writer = csv.writer(output)
     writer.writerow(["message_id", "role", "content", "feedback", "created_at"])
     for m in msgs:
-        writer.writerow([str(m.id), m.role, m.content[:500], m.feedback, str(m.created_at)])
+        writer.writerow([str(m.id), m.role, m.content[:500], m.feedback, m.created_at.isoformat()])
     output.seek(0)
     return StreamingResponse(
         iter([output.getvalue()]),
@@ -112,8 +129,8 @@ async def feedback_csv(session: AsyncSession = Depends(get_async_session)):
 
 @router.get("/api/v1/chat/history/search")
 async def search_chat_history(
-    q: str = Query(..., min_length=1),
-    limit: int = Query(default=20, ge=1, le=100),
+    q: str = Query(..., min_length=1, max_length=200),
+    limit: int = Query(20, ge=1, le=100),
     session: AsyncSession = Depends(get_async_session),
 ):
     from app.schemas.chat import ConversationResponse
