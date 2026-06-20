@@ -28,7 +28,7 @@ class QueryRewriter:
                 "alternatives": [],
             }
         try:
-            response = await self.client.chat(question, system=self.REWRITE_PROMPT)
+            response = await self.client.chat(question, system=self.REWRITE_PROMPT, temperature=settings.rewrite_temperature)
             # Strip markdown code fences if present
             cleaned = response.strip()
             cleaned = re.sub(r'^```(?:json)?\s*', '', cleaned)

@@ -16,28 +16,30 @@ class OllamaClient:
         self.max_tokens = settings.ollama_max_tokens
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(120.0))
 
-    async def chat(self, prompt: str, system: str | None = None) -> str:
+    async def chat(self, prompt: str, system: str | None = None, temperature: float | None = None) -> str:
         messages = []
         if system:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
+        effective_temperature = temperature if temperature is not None else self.temperature
         resp = await self._client.post(
             f"{self.base_url}/api/chat",
             json={
                 "model": self.model,
                 "messages": messages,
                 "stream": False,
-                "options": {"temperature": self.temperature, "num_predict": self.max_tokens},
+                "options": {"temperature": effective_temperature, "num_predict": self.max_tokens},
             },
         )
         resp.raise_for_status()
         return resp.json()["message"]["content"]
 
-    async def chat_stream(self, prompt: str, system: str | None = None) -> AsyncIterator[str]:
+    async def chat_stream(self, prompt: str, system: str | None = None, temperature: float | None = None) -> AsyncIterator[str]:
         messages = []
         if system:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
+        effective_temperature = temperature if temperature is not None else self.temperature
         req = httpx.Request(
             "POST",
             f"{self.base_url}/api/chat",
@@ -45,7 +47,7 @@ class OllamaClient:
                 "model": self.model,
                 "messages": messages,
                 "stream": True,
-                "options": {"temperature": self.temperature, "num_predict": self.max_tokens},
+                "options": {"temperature": effective_temperature, "num_predict": self.max_tokens},
             },
         )
         resp = await self._client.send(req, stream=True)

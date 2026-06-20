@@ -6,7 +6,7 @@ class FakeOllamaClient:
     def __init__(self, response: str):
         self.response = response
 
-    async def chat(self, prompt: str, system: str | None = None) -> str:
+    async def chat(self, prompt: str, system: str | None = None, temperature: float | None = None) -> str:
         return self.response
 
     async def close(self):
