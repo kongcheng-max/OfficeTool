@@ -45,9 +45,11 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
 
 # Register routers
 from app.api.health import router as health_router  # noqa: E402
+from app.api.v1.chat import router as chat_router  # noqa: E402
 from app.api.v1.documents import router as document_router  # noqa: E402
 from app.api.v1.knowledge_bases import router as kb_router  # noqa: E402
 
 app.include_router(health_router)
+app.include_router(chat_router)
 app.include_router(document_router)
 app.include_router(kb_router)
