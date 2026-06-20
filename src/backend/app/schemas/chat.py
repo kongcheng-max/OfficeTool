@@ -1,5 +1,7 @@
+from datetime import datetime
 from uuid import UUID
-from pydantic import BaseModel, Field
+
+from pydantic import BaseModel, Field, field_validator
 
 
 class Reference(BaseModel):
@@ -35,6 +37,14 @@ class ConversationResponse(BaseModel):
     updated_at: str
     model_config = {"from_attributes": True}
 
+    @field_validator("created_at", "updated_at", mode="before")
+    @classmethod
+    def _dt_to_str(cls, v: object) -> str:
+        """Coerce ORM datetime columns to ISO-8601 strings."""
+        if isinstance(v, datetime):
+            return v.isoformat()
+        return str(v)
+
 
 class MessageResponse(BaseModel):
     id: UUID
@@ -44,3 +54,11 @@ class MessageResponse(BaseModel):
     feedback: str | None = None
     created_at: str
     model_config = {"from_attributes": True}
+
+    @field_validator("created_at", mode="before")
+    @classmethod
+    def _dt_to_str(cls, v: object) -> str:
+        """Coerce ORM datetime columns to ISO-8601 strings."""
+        if isinstance(v, datetime):
+            return v.isoformat()
+        return str(v)

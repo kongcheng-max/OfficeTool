@@ -1,5 +1,6 @@
-import uuid
 import json
+import logging
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -15,6 +16,8 @@ from app.schemas.chat import (
     MessageResponse,
 )
 
+logger = logging.getLogger(__name__)
+
 # RAG components are heavy imports (FlagEmbedding, Milvus SDK).
 # Make them optional so the module loads even in environments where
 # those packages are not installed.  Tests mock the module-level names.
@@ -23,10 +26,7 @@ try:
     from app.rag.retriever import Retriever  # noqa: F401
     from app.rag.embedder import Embedder  # noqa: F401
     from app.core.milvus import MilvusManager  # noqa: F401
-
-    _RAG_IMPORTS_OK = True
 except ImportError:
-    _RAG_IMPORTS_OK = False
     Generator = None  # type: ignore[assignment,misc]
     Retriever = None  # type: ignore[assignment,misc]
     Embedder = None  # type: ignore[assignment,misc]
@@ -49,14 +49,17 @@ async def chat_completions(
         await session.flush()
         conv_id = conv.id
 
-    # Build RAG pipeline (simplified — retriever wired properly in Task 14)
+    # Always construct the Generator outside the try block so it is
+    # available in event_stream even when retrieval fails.
+    generator = Generator()
+
+    # Build RAG retrieval pipeline (simplified — retriever wired properly in Task 14)
     try:
         embedder = Embedder()
         milvus = MilvusManager()
         retriever = Retriever(
             embedder=embedder, milvus_client=milvus, pg_session_factory=None
         )
-        generator = Generator()
 
         context = await retriever.retrieve(
             body.question,
@@ -64,6 +67,9 @@ async def chat_completions(
             top_k=body.top_k,
         )
     except Exception:
+        logger.exception(
+            "Failed to construct RAG retrieval pipeline; proceeding with empty context"
+        )
         context = []
 
     # Store user message
@@ -93,6 +99,7 @@ async def chat_completions(
 
         # Save assistant message (wrapped in try/except — improved in Task 14)
         answer_text = "".join(full_answer)
+        assistant_msg_id = None
         try:
             async with async_session_factory() as save_session:
                 assistant_msg = Message(
@@ -102,12 +109,17 @@ async def chat_completions(
                     references_json=refs,
                 )
                 save_session.add(assistant_msg)
+                await save_session.flush()
+                assistant_msg_id = str(assistant_msg.id)
                 await save_session.commit()
         except Exception:
-            pass  # best-effort save; will be improved in Task 14
+            logger.exception("Failed to save assistant message")
 
         yield f"event: references\ndata: {json.dumps(refs)}\n\n"
-        yield f"event: done\ndata: {json.dumps({'conversation_id': str(conv_id), 'message_id': 'saved'})}\n\n"
+        yield (
+            f"event: done\ndata: "
+            f"{json.dumps({'conversation_id': str(conv_id), 'message_id': assistant_msg_id})}\n\n"
+        )
 
     return StreamingResponse(
         event_stream(),

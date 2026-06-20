@@ -1,7 +1,9 @@
+import json
+
 import pytest
-from uuid import uuid4
-from unittest.mock import AsyncMock, patch
 from httpx import AsyncClient
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 
 async def _fake_async_stream(items: list[str]):
@@ -10,20 +12,114 @@ async def _fake_async_stream(items: list[str]):
         yield item
 
 
+def _parse_sse_events(body: str) -> list[tuple[str, object]]:
+    """Parse an SSE body into a list of ``(event_type, data)`` pairs.
+
+    Each ``data`` value is the JSON-decoded payload, or *None* if the
+    data line could not be parsed as JSON.
+    """
+    events: list[tuple[str, object]] = []
+    for block in body.split("\n\n"):
+        if not block.strip():
+            continue
+        event_type = None
+        data_str = None
+        for line in block.split("\n"):
+            if line.startswith("event: "):
+                event_type = line[7:]
+            elif line.startswith("data: "):
+                data_str = line[6:]
+        if event_type is not None:
+            try:
+                data = json.loads(data_str) if data_str else None
+            except (json.JSONDecodeError, TypeError):
+                data = data_str
+            events.append((event_type, data))
+    return events
+
+
+# --- helper: apply all four RAG mocks, return the mocks for further configuration ---
+def _mock_all_rag():
+    """Context-manager stack that patches all four RAG component classes.
+
+    Returns a tuple of the four MagicMock classes so callers can configure
+    ``return_value`` on them before entering the context.
+    """
+    p_gen = patch("app.api.v1.chat.Generator")
+    p_emb = patch("app.api.v1.chat.Embedder")
+    p_mil = patch("app.api.v1.chat.MilvusManager")
+    p_ret = patch("app.api.v1.chat.Retriever")
+    return p_gen, p_emb, p_mil, p_ret
+
+
+# ===================================================================
+# Tests
+# ===================================================================
+
+
 @pytest.mark.asyncio
 async def test_chat_completions_returns_sse(async_client: AsyncClient):
-    """POST /api/v1/chat/completions returns text/event-stream."""
-    with patch("app.api.v1.chat.Generator") as MockGen:
+    """POST /api/v1/chat/completions returns text/event-stream with
+    expected ``chunk``, ``references``, and ``done`` events."""
+    p_gen, p_emb, p_mil, p_ret = _mock_all_rag()
+
+    with p_gen as MockGen, p_emb as MockEmb, p_mil as MockMilvus, p_ret as MockRet:
+        # -- Generator returns a proper async generator --
         mock_gen = MockGen.return_value
-        # generate() is an async generator in the real code, so return a
-        # proper async iterable (not a bare iterator).
         mock_gen.generate.return_value = _fake_async_stream(["答", "案"])
+
+        # -- Retriever returns synthetic context --
+        mock_ret = MockRet.return_value
+        mock_ret.retrieve = AsyncMock(
+            return_value=[
+                {
+                    "document_name": "doc1.txt",
+                    "chunk_id": "c1",
+                    "content": "context text for testing",
+                }
+            ]
+        )
+
         resp = await async_client.post(
             "/api/v1/chat/completions",
             json={"question": "测试问题", "knowledge_base_id": str(uuid4())},
         )
         assert resp.status_code == 200
         assert "text/event-stream" in resp.headers.get("content-type", "")
+
+        # Parse SSE events and verify each type
+        events = _parse_sse_events(resp.text)
+
+        # Collect chunk tokens
+        chunk_texts: list[str] = []
+        done_payload = None
+        refs_payload = None
+        for ev_type, data in events:
+            if ev_type == "chunk":
+                assert isinstance(data, dict)
+                chunk_texts.append(data["text"])
+            elif ev_type == "references":
+                refs_payload = data
+            elif ev_type == "done":
+                done_payload = data
+
+        # Chunk events: should contain both tokens
+        assert chunk_texts == ["答", "案"], f"Expected tokens, got {chunk_texts}"
+
+        # References event
+        assert refs_payload is not None, "references event missing"
+        assert isinstance(refs_payload, list)
+        assert len(refs_payload) == 1
+        assert refs_payload[0]["document_name"] == "doc1.txt"
+        assert "context text for testing" in refs_payload[0]["text"]
+
+        # Done event
+        assert done_payload is not None, "done event missing"
+        assert "conversation_id" in done_payload
+        assert "message_id" in done_payload
+        # message_id is None in tests because async_session_factory
+        # points to the production DB — the save fails gracefully.
+        assert done_payload["message_id"] is None
 
 
 @pytest.mark.asyncio
@@ -42,3 +138,91 @@ async def test_chat_history(async_client: AsyncClient):
     resp = await async_client.get("/api/v1/chat/history")
     assert resp.status_code == 200
     assert isinstance(resp.json(), list)
+
+
+@pytest.mark.asyncio
+async def test_chat_messages_endpoint(async_client: AsyncClient):
+    """GET /api/v1/chat/history/{conv_id}/messages returns messages
+    for a conversation that was just created via a completion."""
+    p_gen, p_emb, p_mil, p_ret = _mock_all_rag()
+
+    with p_gen as MockGen, p_emb as MockEmb, p_mil as MockMilvus, p_ret as MockRet:
+        mock_gen = MockGen.return_value
+        mock_gen.generate.return_value = _fake_async_stream(["答"])
+        mock_ret = MockRet.return_value
+        mock_ret.retrieve = AsyncMock(return_value=[])
+
+        # 1. Create a conversation via the completions endpoint
+        resp = await async_client.post(
+            "/api/v1/chat/completions",
+            json={"question": "测试问题", "knowledge_base_id": str(uuid4())},
+        )
+        assert resp.status_code == 200
+
+        # Extract the conversation_id from the done event
+        events = _parse_sse_events(resp.text)
+        done_events = [d for ev, d in events if ev == "done"]
+        assert len(done_events) == 1
+        conv_id = done_events[0]["conversation_id"]
+
+        # 2. Fetch messages for that conversation
+        msg_resp = await async_client.get(
+            f"/api/v1/chat/history/{conv_id}/messages"
+        )
+        assert msg_resp.status_code == 200
+        messages = msg_resp.json()
+        assert isinstance(messages, list)
+        # Should have at least the user message
+        assert len(messages) >= 1
+        roles = [m["role"] for m in messages]
+        assert "user" in roles
+        # The user message content should match
+        user_msgs = [m for m in messages if m["role"] == "user"]
+        assert any("测试问题" in m["content"] for m in user_msgs)
+
+
+@pytest.mark.asyncio
+async def test_chat_completions_reuses_conversation(async_client: AsyncClient):
+    """Passing an existing conversation_id reuses the conversation
+    instead of creating a new one."""
+    p_gen, p_emb, p_mil, p_ret = _mock_all_rag()
+
+    with p_gen as MockGen, p_emb as MockEmb, p_mil as MockMilvus, p_ret as MockRet:
+        mock_gen = MockGen.return_value
+        mock_gen.generate.return_value = _fake_async_stream(["答"])
+        mock_ret = MockRet.return_value
+        mock_ret.retrieve = AsyncMock(return_value=[])
+
+        kb_id = str(uuid4())
+
+        # 1. First completion — creates a new conversation
+        resp1 = await async_client.post(
+            "/api/v1/chat/completions",
+            json={"question": "第一个问题", "knowledge_base_id": kb_id},
+        )
+        assert resp1.status_code == 200
+        events1 = _parse_sse_events(resp1.text)
+        done1 = [d for ev, d in events1 if ev == "done"][0]
+        conv_id = done1["conversation_id"]
+        assert conv_id is not None
+
+        # 2. Second completion — passes the same conversation_id
+        resp2 = await async_client.post(
+            "/api/v1/chat/completions",
+            json={
+                "question": "第二个问题",
+                "knowledge_base_id": kb_id,
+                "conversation_id": conv_id,
+            },
+        )
+        assert resp2.status_code == 200
+        events2 = _parse_sse_events(resp2.text)
+        done2 = [d for ev, d in events2 if ev == "done"][0]
+        assert done2["conversation_id"] == conv_id
+
+        # 3. History should contain exactly one conversation
+        hist_resp = await async_client.get("/api/v1/chat/history")
+        assert hist_resp.status_code == 200
+        history = hist_resp.json()
+        assert len(history) == 1
+        assert history[0]["id"] == conv_id
