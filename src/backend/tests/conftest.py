@@ -78,3 +78,14 @@ async def async_client(engine, mock_storage):
     # Clean up overrides after test
     app.dependency_overrides.pop(get_async_session, None)
     app.dependency_overrides.pop(get_storage, None)
+
+
+from app.models import Document  # noqa: E402 — ensure models are loaded
+
+
+@pytest.fixture
+async def async_session(engine):
+    """Async DB session fixture for model tests."""
+    async_session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with async_session_factory() as session:
+        yield session
