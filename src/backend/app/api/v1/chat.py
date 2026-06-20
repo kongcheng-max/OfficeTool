@@ -58,7 +58,7 @@ async def chat_completions(
         embedder = Embedder()
         milvus = MilvusManager()
         retriever = Retriever(
-            embedder=embedder, milvus_client=milvus, pg_session_factory=None
+            embedder=embedder, milvus_client=milvus, pg_session_factory=async_session_factory
         )
 
         context = await retriever.retrieve(
