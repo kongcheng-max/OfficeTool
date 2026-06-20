@@ -125,3 +125,47 @@ if __name__ == "__main__":
     else:
         print("SOME TESTS FAILED")
         sys.exit(1)
+
+
+# ============================================================
+# Phase 02 — Smoke Tests
+# ============================================================
+
+def test_knowledge_bases_crud():
+    """Test knowledge base CRUD lifecycle."""
+    import requests
+    base = "http://localhost:8000"
+    # Create
+    r = requests.post(f"{base}/api/v1/knowledge-bases", json={"name": "烟雾测试KB", "description": "auto-test"})
+    assert r.status_code == 201, f"Create KB failed: {r.text}"
+    kb_id = r.json()["id"]
+    # List
+    r = requests.get(f"{base}/api/v1/knowledge-bases")
+    assert r.status_code == 200
+    # Get
+    r = requests.get(f"{base}/api/v1/knowledge-bases/{kb_id}")
+    assert r.status_code == 200
+    assert r.json()["name"] == "烟雾测试KB"
+    # Delete
+    r = requests.delete(f"{base}/api/v1/knowledge-bases/{kb_id}")
+    assert r.status_code == 204
+
+def test_chat_completions():
+    """Test chat completions endpoint returns SSE."""
+    import requests
+    base = "http://localhost:8000"
+    r = requests.post(f"{base}/api/v1/chat/completions",
+        json={"question": "测试问题", "top_k": 3}, stream=True)
+    assert r.status_code == 200
+    content_type = r.headers.get("content-type", "")
+    assert "text/event-stream" in content_type
+    chunks = list(r.iter_content(chunk_size=None, decode_unicode=True))
+    assert len(chunks) > 0
+
+def test_chat_history():
+    """Test chat history endpoint."""
+    import requests
+    base = "http://localhost:8000"
+    r = requests.get(f"{base}/api/v1/chat/history")
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
