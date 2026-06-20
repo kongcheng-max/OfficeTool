@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import uuid
@@ -7,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.database import async_session_factory, get_async_session
 from app.core.dependencies import get_retriever
 from app.models.conversation import Conversation, Message
@@ -27,6 +29,39 @@ try:
     from app.rag.generator import Generator  # noqa: F401
 except ImportError:
     Generator = None  # type: ignore[assignment,misc]
+
+def _rrf_fuse_dual_path(
+    results_a: list[dict],
+    results_b: list[dict],
+    k: int = 60,
+    final_top_k: int = 5,
+) -> list[dict]:
+    """Reciprocal Rank Fusion across two ranked retrieval lists.
+
+    ``score(chunk) = sum(1 / (k + rank_i(chunk)))`` for each list *i*.
+    Chunks appearing in both lists get higher combined scores.
+    """
+    scores: dict[str, float] = {}
+    content_map: dict[str, dict] = {}
+
+    for rank, r in enumerate(results_a):
+        cid = r["chunk_id"]
+        scores[cid] = 1.0 / (k + rank + 1)
+        content_map[cid] = r
+
+    for rank, r in enumerate(results_b):
+        cid = r["chunk_id"]
+        score_add = 1.0 / (k + rank + 1)
+        scores[cid] = scores.get(cid, 0.0) + score_add
+        if cid not in content_map:
+            content_map[cid] = r
+
+    ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
+    return [
+        {**content_map[cid], "rrf_score": round(score, 4)}
+        for cid, score in ranked[:final_top_k]
+    ]
+
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 
@@ -56,26 +91,83 @@ async def chat_completions(
         await session.flush()
         conv_id = conv.id
 
-    # Generator is lightweight — constructed per-request
-    generator = Generator()
+    # --- Query rewriting (dual-path) ---
+    rewritten_text = body.question
+    alternatives: list[str] = []
+    if settings.rewrite_enabled:
+        try:
+            from app.services.query_rewriter import QueryRewriter  # noqa: F811
 
-    # Retrieve context via shared RAG pipeline (initialised at startup)
-    try:
-        context = await retriever.retrieve(
-            body.question,
-            knowledge_base_id=body.knowledge_base_id,
-            top_k=body.top_k,
-        )
-    except Exception:
-        logger.exception("RAG retrieval failed; proceeding with empty context")
-        context = []
+            rewriter = QueryRewriter()
+            rewrite_result = await rewriter.rewrite(body.question)
+            rewritten_text = rewrite_result["rewritten"]
+            alternatives = rewrite_result.get("alternatives", [])
+        except Exception:
+            pass  # fallback: use original question unchanged
+
+    # --- Dual-path retrieval with RRF fusion ---
+    if rewritten_text != body.question:
+        # Parallel retrieval: original + rewritten queries
+        try:
+            original_results, rewritten_results = await asyncio.gather(
+                retriever.retrieve(
+                    body.question,
+                    knowledge_base_id=body.knowledge_base_id,
+                    top_k=body.top_k,
+                ),
+                retriever.retrieve(
+                    rewritten_text,
+                    knowledge_base_id=body.knowledge_base_id,
+                    top_k=body.top_k,
+                ),
+            )
+            context = _rrf_fuse_dual_path(
+                original_results,
+                rewritten_results,
+                k=settings.retrieval_rrf_k,
+                final_top_k=body.top_k,
+            )
+        except Exception:
+            logger.exception(
+                "Dual-path retrieval failed; falling back to single-path"
+            )
+            try:
+                context = await retriever.retrieve(
+                    body.question,
+                    knowledge_base_id=body.knowledge_base_id,
+                    top_k=body.top_k,
+                )
+            except Exception:
+                context = []
+    else:
+        # Single-path retrieval (original behaviour)
+        try:
+            context = await retriever.retrieve(
+                body.question,
+                knowledge_base_id=body.knowledge_base_id,
+                top_k=body.top_k,
+            )
+        except Exception:
+            logger.exception("RAG retrieval failed; proceeding with empty context")
+            context = []
 
     # Store user message
     user_msg = Message(conversation_id=conv_id, role="user", content=body.question)
     session.add(user_msg)
     await session.flush()
 
+    # Generator is lightweight — constructed per-request
+    generator = Generator()
+
     async def event_stream():
+        # Emit rewritten event BEFORE any chunk events (backward-compatible —
+        # existing clients ignore unknown event types)
+        if rewritten_text != body.question:
+            yield (
+                f"event: rewritten\ndata: "
+                f"{json.dumps({'original': body.question, 'rewritten': rewritten_text, 'alternatives': alternatives})}\n\n"
+            )
+
         full_answer: list[str] = []
         try:
             async for token in generator.generate(body.question, context):

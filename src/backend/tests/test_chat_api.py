@@ -191,6 +191,65 @@ async def test_chat_messages_endpoint(async_client: AsyncClient):
 
 
 @pytest.mark.asyncio
+async def test_sse_has_rewritten_event(async_client: AsyncClient):
+    """When rewrite is enabled, the SSE stream emits ``event: rewritten``
+    before ``event: chunk``, and the payload contains original + rewritten text."""
+    with _mock_all_rag() as (MockGen, mock_retriever):
+        mock_gen = MockGen.return_value
+        mock_gen.generate.return_value = _fake_async_stream(["答", "案"])
+        mock_retriever.retrieve = AsyncMock(
+            return_value=[
+                {
+                    "document_name": "doc1.txt",
+                    "chunk_id": "c1",
+                    "content": "context text for rewriting test",
+                }
+            ]
+        )
+
+        # Patch the OllamaClient used by QueryRewriter (lazily imported)
+        with patch("app.services.query_rewriter.OllamaClient") as mock_ollama_cls:
+            mock_ollama = mock_ollama_cls.return_value
+            mock_ollama.chat = AsyncMock(
+                return_value='{"rewritten": "改写后的问题", "alternatives": ["备选1", "备选2"]}'
+            )
+
+            resp = await async_client.post(
+                "/api/v1/chat/completions",
+                json={
+                    "question": "原始问题",
+                    "knowledge_base_id": str(uuid4()),
+                    "top_k": 5,
+                },
+            )
+            assert resp.status_code == 200
+            assert "text/event-stream" in resp.headers.get("content-type", "")
+
+            events = _parse_sse_events(resp.text)
+
+            # Verify rewritten event exists and its payload
+            rewritten_events = [d for ev, d in events if ev == "rewritten"]
+            assert len(rewritten_events) == 1, (
+                f"Expected 1 rewritten event, got {len(rewritten_events)}. "
+                f"Events: {[ev for ev, _ in events]}"
+            )
+            rw = rewritten_events[0]
+            assert rw["original"] == "原始问题"
+            assert rw["rewritten"] == "改写后的问题"
+            assert rw.get("alternatives") == ["备选1", "备选2"]
+
+            # Verify rewritten event appears BEFORE the first chunk event
+            event_types = [ev for ev, _ in events]
+            rw_idx = event_types.index("rewritten")
+            chunk_indices = [i for i, ev in enumerate(event_types) if ev == "chunk"]
+            assert chunk_indices, "Expected at least one chunk event"
+            assert rw_idx < chunk_indices[0], (
+                f"rewritten event (idx {rw_idx}) must come before "
+                f"first chunk event (idx {chunk_indices[0]})"
+            )
+
+
+@pytest.mark.asyncio
 async def test_chat_completions_reuses_conversation(async_client: AsyncClient):
     """Passing an existing conversation_id reuses the conversation
     instead of creating a new one."""
