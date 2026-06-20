@@ -1,26 +1,42 @@
+import uuid
 from uuid import UUID
+
 from app.config import settings
 
 
 class Retriever:
-    def __init__(self, embedder, milvus_client, pg_session_factory):
+    def __init__(self, embedder, milvus_client, pg_session_factory, graph_retriever=None):
         self.embedder = embedder
         self.milvus = milvus_client
         self.pg_session_factory = pg_session_factory
+        self.graph_retriever = graph_retriever
         self.RRF_K = settings.retrieval_rrf_k
         self.VECTOR_WEIGHT = settings.retrieval_vector_weight
         self.BM25_WEIGHT = settings.retrieval_bm25_weight
+        self.GRAPH_WEIGHT = settings.retrieval_graph_weight
         self.TOP_K_PER_METHOD = settings.retrieval_top_k_per_method
         self.FINAL_TOP_K = settings.retrieval_top_k
+        self.GRAPH_TOP_K = settings.graph_top_k
 
-    async def retrieve(self, query: str, knowledge_base_id: UUID | None = None, top_k: int | None = None) -> list[dict]:
+    async def retrieve(
+        self,
+        query: str,
+        knowledge_base_id: UUID | None = None,
+        top_k: int | None = None,
+        entity_types: list[str] | None = None,
+        graph_enabled: bool = True,
+    ) -> list[dict]:
         top_k = top_k or self.FINAL_TOP_K
         query_vector = await self.embedder.embed_query(query)
 
         vector_results = await self._vector_search(query_vector, knowledge_base_id)
         bm25_results = await self._bm25_search(query, knowledge_base_id)
 
-        return self._rrf_fuse(vector_results, bm25_results, top_k)
+        graph_results = []
+        if graph_enabled and entity_types:
+            graph_results = await self._graph_search(query, entity_types)
+
+        return self._rrf_fuse_three(vector_results, bm25_results, graph_results, top_k)
 
     async def _vector_search(self, query_vector: list[float], kb_id: UUID | None = None) -> list[dict]:
         from app.config import settings
@@ -71,16 +87,82 @@ class Retriever:
                 for chunk in chunks
             ]
 
-    def _rrf_fuse(self, vector_results: list[dict], bm25_results: list[dict], top_k: int) -> list[dict]:
-        scores = {}
-        content_map = {}
+    async def _graph_search(self, query: str, entity_types: list[str] | None) -> list[dict]:
+        if self.graph_retriever is None or not entity_types:
+            return []
+        try:
+            docs = await self.graph_retriever.retrieve(query, entity_types, self.GRAPH_TOP_K)
+            return await self._docs_to_chunks(docs)
+        except Exception:
+            return []
+
+    async def _docs_to_chunks(self, graph_docs: list[dict]) -> list[dict]:
+        """Convert graph document-level results to chunk-level results."""
+        if not graph_docs or self.pg_session_factory is None:
+            return [
+                {
+                    "chunk_id": f"graph-{d['document_id']}", "content": "",
+                    "document_id": d["document_id"], "document_name": d.get("document_name", ""),
+                    "score": 0.6,
+                }
+                for d in graph_docs
+            ]
+
+        from app.models.chunk import Chunk
+        from sqlalchemy import select
+
+        doc_ids = [d["document_id"] for d in graph_docs]
+        async with self.pg_session_factory() as session:
+            result = await session.execute(
+                select(Chunk).where(Chunk.document_id.in_(doc_ids)).limit(len(doc_ids) * 3)
+            )
+            chunks = result.scalars().all()
+
+            if chunks:
+                return [
+                    {
+                        "chunk_id": str(c.id), "content": c.content,
+                        "document_id": str(c.document_id), "document_name": "",
+                        "score": 0.6,
+                    }
+                    for c in chunks[:self.GRAPH_TOP_K]
+                ]
+
+        # Fallback: return placeholder entries
+        return [
+            {
+                "chunk_id": f"graph-{d['document_id']}", "content": "",
+                "document_id": d["document_id"], "document_name": d.get("document_name", ""),
+                "score": 0.6,
+            }
+            for d in graph_docs[:self.GRAPH_TOP_K]
+        ]
+
+    def _rrf_fuse_three(
+        self,
+        vector_results: list[dict],
+        bm25_results: list[dict],
+        graph_results: list[dict],
+        top_k: int,
+    ) -> list[dict]:
+        scores: dict[str, float] = {}
+        content_map: dict[str, dict] = {}
+
         for rank, r in enumerate(vector_results):
             cid = r["chunk_id"]
             scores[cid] = self.VECTOR_WEIGHT / (self.RRF_K + rank + 1)
             content_map[cid] = r
+
         for rank, r in enumerate(bm25_results):
             cid = r["chunk_id"]
             score_add = self.BM25_WEIGHT / (self.RRF_K + rank + 1)
+            scores[cid] = scores.get(cid, 0) + score_add
+            if cid not in content_map:
+                content_map[cid] = r
+
+        for rank, r in enumerate(graph_results):
+            cid = r["chunk_id"]
+            score_add = self.GRAPH_WEIGHT / (self.RRF_K + rank + 1)
             scores[cid] = scores.get(cid, 0) + score_add
             if cid not in content_map:
                 content_map[cid] = r
@@ -90,3 +172,7 @@ class Retriever:
             {**content_map[cid], "rrf_score": round(score, 4)}
             for cid, score in ranked[:top_k]
         ]
+
+    def _rrf_fuse(self, vector_results: list[dict], bm25_results: list[dict], top_k: int) -> list[dict]:
+        """Legacy two-path alias -- delegates to _rrf_fuse_three with empty graph."""
+        return self._rrf_fuse_three(vector_results, bm25_results, [], top_k)

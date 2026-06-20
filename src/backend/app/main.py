@@ -31,6 +31,7 @@ async def lifespan(application: FastAPI):
     try:
         from app.rag.embedder import Embedder
         from app.rag.retriever import Retriever
+        from app.rag.graph_retriever import GraphRetriever
 
         application.state.embedder = Embedder()
         application.state.rag_milvus = MilvusManager()
@@ -38,6 +39,9 @@ async def lifespan(application: FastAPI):
             embedder=application.state.embedder,
             milvus_client=application.state.rag_milvus,
             pg_session_factory=async_session_factory,
+            graph_retriever=GraphRetriever(
+                neo4j_client=application.state.neo4j if hasattr(application.state, 'neo4j') else None,
+            ) if hasattr(application.state, 'neo4j') else None,
         )
         logger.info("RAG components initialised on app.state")
     except Exception:
