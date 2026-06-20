@@ -58,7 +58,10 @@ async def lifespan(application: FastAPI):
         logger.warning("Neo4j not available — graph features disabled", exc_info=True)
 
     yield
-    # Shutdown: nothing to clean up
+    # Shutdown: close connections
+    neo4j_client = getattr(application.state, 'neo4j', None)
+    if neo4j_client:
+        await neo4j_client.close()
 
 
 
