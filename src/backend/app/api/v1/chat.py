@@ -12,6 +12,7 @@ from app.config import settings
 from app.core.database import async_session_factory, get_async_session
 from app.core.dependencies import get_retriever
 from app.models.conversation import Conversation, Message
+from app.models.knowledge_base import KnowledgeBase
 from app.schemas.chat import (
     ChatRequest,
     ConversationResponse,
@@ -91,6 +92,16 @@ async def chat_completions(
         await session.flush()
         conv_id = conv.id
 
+    # --- Look up entity_types from KB for graph retrieval ---
+    kb_entity_types: list[str] | None = None
+    if body.knowledge_base_id and settings.graph_enabled:
+        try:
+            kb = await session.get(KnowledgeBase, body.knowledge_base_id)
+            if kb and kb.entity_types:
+                kb_entity_types = kb.entity_types
+        except Exception:
+            pass  # fallback: no entity type filtering
+
     # --- Query rewriting (dual-path) ---
     rewritten_text = body.question
     alternatives: list[str] = []
@@ -114,11 +125,15 @@ async def chat_completions(
                     body.question,
                     knowledge_base_id=body.knowledge_base_id,
                     top_k=body.top_k,
+                    entity_types=kb_entity_types,
+                    graph_enabled=settings.graph_enabled,
                 ),
                 retriever.retrieve(
                     rewritten_text,
                     knowledge_base_id=body.knowledge_base_id,
                     top_k=body.top_k,
+                    entity_types=kb_entity_types,
+                    graph_enabled=settings.graph_enabled,
                 ),
             )
             context = _rrf_fuse_dual_path(
@@ -136,6 +151,8 @@ async def chat_completions(
                     body.question,
                     knowledge_base_id=body.knowledge_base_id,
                     top_k=body.top_k,
+                    entity_types=kb_entity_types,
+                    graph_enabled=settings.graph_enabled,
                 )
             except Exception:
                 context = []
@@ -146,6 +163,8 @@ async def chat_completions(
                 body.question,
                 knowledge_base_id=body.knowledge_base_id,
                 top_k=body.top_k,
+                entity_types=kb_entity_types,
+                graph_enabled=settings.graph_enabled,
             )
         except Exception:
             logger.exception("RAG retrieval failed; proceeding with empty context")
