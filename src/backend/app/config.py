@@ -72,6 +72,15 @@ class Settings(BaseSettings):
     rewrite_temperature: float = 0.05
     dashboard_top_questions: int = 10
 
+    # ===== Phase 03 Round 2 — Knowledge Graph =====
+    neo4j_uri: str = "bolt://neo4j:7687"
+    neo4j_user: str = "neo4j"
+    neo4j_password: str = "changeme123"
+    graph_enabled: bool = True
+    graph_extraction_enabled: bool = True
+    retrieval_graph_weight: float = 0.15
+    graph_top_k: int = 5
+
     model_config = {
         "env_file": ".env",
         "env_file_encoding": "utf-8",

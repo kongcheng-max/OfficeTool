@@ -27,6 +27,8 @@ volumes:
   etcd_data:
   milvus_data:
   mysql_data:
+  neo4j_data:
+  neo4j_logs:
 
 services:
   # ============================================
@@ -132,6 +134,31 @@ services:
       retries: 10
 
   # ============================================
+  # Neo4j 5.26 — Knowledge Graph Database
+  # ============================================
+  neo4j:
+    image: neo4j:5.26-community
+    container_name: ot-neo4j
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: ${NEO4J_AUTH:-neo4j/changeme123}
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+    networks:
+      - office-tool
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:7474"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================
   # Nginx — Reverse Proxy + Static Files
   # ============================================
   nginx:
@@ -209,6 +236,8 @@ services:
       postgres:
         condition: service_healthy
       minio:
+        condition: service_healthy
+      neo4j:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
