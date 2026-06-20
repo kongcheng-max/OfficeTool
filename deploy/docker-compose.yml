@@ -1,14 +1,16 @@
 # ============================================
-# OfficeTool — Docker Compose Infrastructure
 # ============================================
-# Phase 01: core infrastructure services only.
-# FastAPI, Nginx, and RAGFlow are added in later phases.
+# OfficeTool — Docker Compose (全量编排)
+# ============================================
+# Phase 01: complete service stack.
+# 8 services total: 5 core + 3 RAGFlow (profile-gated).
 #
 # Usage:
-#   cp .env.example .env          # first time only
-#   docker compose up -d           # start all services
-#   docker compose ps              # check status
-#   docker compose down -v         # tear down (removes volumes!)
+#   cp .env.example .env                # first time only
+#   docker compose up -d                # start core services (5)
+#   docker compose --profile ragflow up -d  # + RAGFlow stack (8)
+#   docker compose ps                   # check status
+#   docker compose down -v              # tear down (removes volumes!)
 
 name: officetool
 
@@ -24,6 +26,7 @@ volumes:
   minio_data:
   etcd_data:
   milvus_data:
+  mysql_data:
 
 services:
   # ============================================
@@ -127,3 +130,109 @@ services:
       interval: 15s
       timeout: 10s
       retries: 10
+
+  # ============================================
+  # FastAPI — 后端 API
+  # ============================================
+  fastapi:
+    build:
+      context: ../src/backend
+      dockerfile: Dockerfile
+    image: officetool-backend:0.1.0
+    container_name: ot-fastapi
+    restart: unless-stopped
+    environment:
+      APP_ENV: development
+      APP_DEBUG: "true"
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-officetool}
+      POSTGRES_USER: ${POSTGRES_USER:-officetool}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme123}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      MINIO_BUCKET: documents
+      MILVUS_HOST: milvus-standalone
+      MILVUS_PORT: "19530"
+      RAGFLOW_API_URL: http://ragflow-server:9380
+      RAGFLOW_API_KEY: ${RAGFLOW_API_KEY:-}
+    ports:
+      - "8000:8000"
+    networks:
+      - office-tool
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ============================================
+  # RAGFlow — 文档解析引擎 (profile: ragflow)
+  # ============================================
+  es:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.3
+    container_name: ot-es
+    profiles: ["ragflow"]
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+    networks:
+      - office-tool
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -q 'green\\|yellow'"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  mysql:
+    image: mysql:8.0
+    container_name: ot-mysql
+    profiles: ["ragflow"]
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: ragflow
+      MYSQL_USER: ragflow
+      MYSQL_PASSWORD: ragflow123
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - office-tool
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-prootpassword"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ragflow-server:
+    image: infiniflow/ragflow:v0.14.0
+    container_name: ot-ragflow
+    profiles: ["ragflow"]
+    restart: unless-stopped
+    ports:
+      - "9380:9380"
+      - "9381:80"    # RAGFlow 内置 Web UI，避免与 Nginx 80 冲突
+    environment:
+      RAGFLOW_ES_HOST: es
+      RAGFLOW_ES_PORT: "9200"
+      DOC_ENGINE: deepdoc
+    networks:
+      - office-tool
+    depends_on:
+      es:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
