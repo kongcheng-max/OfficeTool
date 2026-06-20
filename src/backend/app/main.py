@@ -58,6 +58,15 @@ async def lifespan(application: FastAPI):
         await neo4j.ensure_indexes()
         application.state.neo4j = neo4j
         logger.info("Neo4j connected and indexes ensured")
+
+        # Wire graph_retriever into the existing Retriever (constructed earlier
+        # before Neo4j was available, so its graph_retriever field was None).
+        if hasattr(application.state, 'retriever') and application.state.retriever:
+            from app.rag.graph_retriever import GraphRetriever
+            application.state.retriever.graph_retriever = GraphRetriever(
+                neo4j_client=application.state.neo4j
+            )
+            logger.info("GraphRetriever wired to app.state.retriever")
     except Exception:
         logger.warning("Neo4j not available — graph features disabled", exc_info=True)
 
