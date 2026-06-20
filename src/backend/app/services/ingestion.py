@@ -2,7 +2,7 @@ import logging
 import uuid
 from pathlib import PurePath
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import settings
@@ -11,6 +11,7 @@ from app.core.storage import StorageService
 from app.models.chunk import Chunk
 from app.models.document import Document
 from app.models.knowledge_base import KnowledgeBaseDocument
+from app.models.version import DocumentVersion
 from app.rag.chunker import Chunker
 from app.rag.embedder import Embedder
 
@@ -221,6 +222,32 @@ class IngestionService:
                         milvus_id=milvus_ids[i],
                     )
                     session.add(db_chunk)
+
+                # Create a version record after successful ingestion
+                max_result = await session.execute(
+                    select(func.max(DocumentVersion.version_num)).where(
+                        DocumentVersion.document_id == document_id
+                    )
+                )
+                max_num = max_result.scalar() or 0
+                version = DocumentVersion(
+                    document_id=document_id,
+                    version_num=max_num + 1,
+                    content=text,
+                    parse_result={
+                        "markdown_url": f"/api/v1/documents/{document_id}/content.md"
+                    },
+                )
+                session.add(version)
+                # Enforce max versions limit
+                all_vers = await session.execute(
+                    select(DocumentVersion)
+                    .where(DocumentVersion.document_id == document_id)
+                    .order_by(DocumentVersion.version_num.desc())
+                    .offset(settings.max_versions)
+                )
+                for v in all_vers.scalars():
+                    await session.delete(v)
 
                 # 10. Final status update
                 document.status = "completed"
