@@ -53,16 +53,8 @@ def upgrade() -> None:
             onupdate=sa.func.now(),
         ),
     )
-    op.create_index(
-        "ix_documents_file_type", "documents", ["file_type"]
-    )
-    op.create_index(
-        "ix_documents_status", "documents", ["status"]
-    )
 
 
 def downgrade() -> None:
     """Downgrade schema."""
-    op.drop_index("ix_documents_status")
-    op.drop_index("ix_documents_file_type")
     op.drop_table("documents")

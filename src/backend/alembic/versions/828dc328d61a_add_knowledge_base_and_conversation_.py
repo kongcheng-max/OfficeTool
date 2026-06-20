@@ -8,7 +8,7 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
-revision: str = '002_add_knowledge_base_conversation'
+revision: str = '828dc328d61a'
 down_revision: Union[str, None] = '60cecd3ef206'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

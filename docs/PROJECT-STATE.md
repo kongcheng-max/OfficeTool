@@ -23,7 +23,7 @@
 | Phase 03 | 功能完善与推广 — Round 1 | ✅ 完成 (14/14) |
 | Phase 04 | 未规划 | ❌ 无 spec |
 
-**环境:** Windows 11 Home China 10.0.26200，Docker Desktop 未安装，Ollama Windows 原生部署（CPU 推理）。
+**环境:** Windows 11 Home China 10.0.26200，Docker Desktop 已安装，Ollama Windows 原生部署（CPU 推理）。
 
 ---
 
@@ -314,14 +314,20 @@ task-brief → implementer(haiku) → review-package → reviewer(haiku) → led
 
 | 问题 | 严重度 | 状态 |
 |------|--------|------|
-| Docker Desktop 未安装 — 无法运行集成测试 | 🔴 阻塞 | 等用户安装 |
-| FlagEmbedding 未安装 — 版本/检索测试需 model | 🟡 变通 | 部分测试用 skip 标记 |
+| FlagEmbedding 模型下载 — HuggingFace 需外网（容器内不可用） | 🟡 变通 | 3 个测试 skip；模型可预下载挂载 |
 | pymilvus 3.0.0 安装 (spec 要求 >=2.4.0) — ORM API 仍兼容 | 🟢 无害 | 后续观察 |
+
+### 2026-06-20 Docker 部署迁移修复记录
+
+在首次 Docker 部署时发现并修复了 2 个迁移 bug：
+1. **迁移 1 (60cecd3ef206)**: `create_table` 中 `index=True` 与 `create_index` 重复 — 移除冗余 create_index
+2. **迁移 2 (828dc328d61a)**: revision ID `002_add_knowledge_base_conversation` 超过 32 字符限制 — 改为文件名校验和
 
 ---
 
-## 8. 下一步操作
+## 10. 下一步操作
 
 1. **Phase 03 Round 2:** 需要新基础设施 (Redis → 任务队列, Neo4j → 知识图谱)
 2. **可选优化:** kb_id 过滤器实现、批量状态细化、版本 diff 视图
-3. **环境就绪后:** Docker Desktop 安装 → 集成测试 → E2E 验证
+3. **FlagEmbedding 模型预下载:** 将 BGE 模型下载到本地 volume 挂载入容器
+4. **前端验证:** 验证 Nginx → FastAPI 代理 + React SPA 页面
