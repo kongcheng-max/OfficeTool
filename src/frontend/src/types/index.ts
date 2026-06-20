@@ -158,3 +158,33 @@ export interface ChatHistorySearchParams {
   page?: number
   page_size?: number
 }
+
+// Phase 03 Round 2: Knowledge Graph
+export interface GraphEntity {
+  name: string
+  type: string
+  doc_count?: number
+}
+
+export interface GraphRelation {
+  subject: string
+  relation: string
+  object: string
+}
+
+export interface GraphSearchResult {
+  document_id: string
+  document_name: string
+  matched_entities: GraphEntity[]
+  entity_count: number
+}
+
+export interface DocumentEntities {
+  document_id: string
+  entities: GraphEntity[]
+  relations: GraphRelation[]
+}
+
+export interface GraphSearchResponse {
+  results: GraphSearchResult[]
+}
