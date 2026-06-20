@@ -16,6 +16,7 @@ from app.schemas.chat import (
     FeedbackRequest,
     MessageResponse,
 )
+from app.schemas.phase03 import RewriteRequest, RewriteResponse
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,15 @@ except ImportError:
     Generator = None  # type: ignore[assignment,misc]
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
+
+
+@router.post("/rewrite", response_model=RewriteResponse)
+async def rewrite_query(body: RewriteRequest):
+    from app.services.query_rewriter import QueryRewriter
+
+    rewriter = QueryRewriter()
+    result = await rewriter.rewrite(body.question)
+    return RewriteResponse(**result)
 
 
 @router.post("/completions")
