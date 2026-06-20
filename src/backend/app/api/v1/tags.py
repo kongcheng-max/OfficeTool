@@ -87,8 +87,10 @@ async def set_document_tags(doc_id: uuid.UUID, body: DocumentTagsRequest, sessio
     for dt in existing.scalars():
         await session.delete(dt)
     # Add new associations
-    tag_result = await session.execute(select(Tag).where(Tag.id.in_(body.tag_ids)))
-    tag_map = {t.id: t for t in tag_result.scalars().all()}
+    tag_map = {}
+    if body.tag_ids:
+        tag_result = await session.execute(select(Tag).where(Tag.id.in_(body.tag_ids)))
+        tag_map = {t.id: t for t in tag_result.scalars().all()}
     tags = []
     for tid in body.tag_ids:
         t = tag_map.get(tid)
