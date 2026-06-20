@@ -43,6 +43,11 @@ async def update_tag(tag_id: uuid.UUID, body: TagUpdate, session: AsyncSession =
     if tag is None:
         raise HTTPException(status_code=404, detail={"error": "NOT_FOUND", "message": "标签不存在"})
     if body.name is not None:
+        existing = await session.execute(
+            select(Tag).where(Tag.name == body.name, Tag.id != tag_id)
+        )
+        if existing.scalar_one_or_none():
+            raise HTTPException(status_code=409, detail={"error": "ALREADY_EXISTS", "message": "标签名已存在"})
         tag.name = body.name
     if body.color is not None:
         tag.color = body.color
@@ -67,10 +72,9 @@ async def get_document_tags(doc_id: uuid.UUID, session: AsyncSession = Depends(g
     dts = result.scalars().all()
     tag_ids = [dt.tag_id for dt in dts]
     tags = []
-    for tid in tag_ids:
-        t = await session.get(Tag, tid)
-        if t:
-            tags.append(TagResponse.model_validate(t))
+    if tag_ids:
+        tag_result = await session.execute(select(Tag).where(Tag.id.in_(tag_ids)))
+        tags = [TagResponse.model_validate(t) for t in tag_result.scalars().all()]
     return DocumentTagsResponse(document_id=doc_id, tags=tags)
 
 
@@ -83,9 +87,11 @@ async def set_document_tags(doc_id: uuid.UUID, body: DocumentTagsRequest, sessio
     for dt in existing.scalars():
         await session.delete(dt)
     # Add new associations
+    tag_result = await session.execute(select(Tag).where(Tag.id.in_(body.tag_ids)))
+    tag_map = {t.id: t for t in tag_result.scalars().all()}
     tags = []
     for tid in body.tag_ids:
-        t = await session.get(Tag, tid)
+        t = tag_map.get(tid)
         if t is None:
             raise HTTPException(status_code=400, detail={"error": "INVALID_TAG", "message": f"标签 {tid} 不存在"})
         dt = DocumentTag(document_id=doc_id, tag_id=tid)

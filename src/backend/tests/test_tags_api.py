@@ -77,6 +77,17 @@ async def test_set_document_tags(async_client: AsyncClient):
 
 
 @pytest.mark.asyncio
+async def test_update_tag_duplicate_name(async_client: AsyncClient):
+    # Create two tags
+    await async_client.post("/api/v1/tags", json={"name": "名称A"})
+    t2 = await async_client.post("/api/v1/tags", json={"name": "名称B"})
+    tid2 = t2.json()["id"]
+    # Try to rename tag B to tag A's name
+    resp = await async_client.put(f"/api/v1/tags/{tid2}", json={"name": "名称A"})
+    assert resp.status_code == 409
+
+
+@pytest.mark.asyncio
 async def test_get_document_tags(async_client: AsyncClient):
     resp = await async_client.post("/api/v1/documents/upload", files={"file": ("doc2.txt", b"test2", "text/plain")})
     doc_id = resp.json()["document_id"]
