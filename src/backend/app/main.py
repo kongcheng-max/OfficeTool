@@ -1,12 +1,29 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.config import settings
+from app.core import storage as storage_module
+from app.core.storage import StorageService
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    # Startup: initialise StorageService singleton
+    storage_module.storage_service = StorageService()
+    await storage_module.storage_service.ensure_bucket()
+    yield
+    # Shutdown: nothing to clean up (MinIO client is stateless)
+
+
 app = FastAPI(
     title="OfficeTool API",
-    version="0.1.0",
+    version=settings.app_version,
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -25,6 +42,8 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
         return JSONResponse(status_code=exc.status_code, content=exc.detail)
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
+
+# Register routers
 from app.api.health import router as health_router  # noqa: E402
 from app.api.v1.documents import router as document_router  # noqa: E402
 
