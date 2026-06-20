@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from app.config import settings
 from app.core import storage as storage_module
 from app.core.storage import StorageService
+from app.core.milvus import MilvusManager
 
 
 @asynccontextmanager
@@ -14,8 +15,16 @@ async def lifespan(application: FastAPI):
     # Startup: initialise StorageService singleton
     storage_module.storage_service = StorageService()
     await storage_module.storage_service.ensure_bucket()
+
+    # Startup: ensure Milvus collection exists
+    try:
+        milvus = MilvusManager()
+        await milvus.ensure_collection(settings.milvus_collection, settings.embedding_dimension)
+    except Exception:
+        pass  # Milvus not available — non-blocking for dev/test
+
     yield
-    # Shutdown: nothing to clean up (MinIO client is stateless)
+    # Shutdown: nothing to clean up
 
 
 app = FastAPI(
