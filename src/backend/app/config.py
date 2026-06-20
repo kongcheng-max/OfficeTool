@@ -65,6 +65,13 @@ class Settings(BaseSettings):
     retrieval_bm25_weight: float = 0.3
     retrieval_top_k_per_method: int = 20
 
+    # ===== Phase 03 Round 1 =====
+    max_versions: int = 10
+    batch_max_files: int = 50
+    rewrite_enabled: bool = True
+    rewrite_temperature: float = 0.05
+    dashboard_top_questions: int = 10
+
     model_config = {
         "env_file": ".env",
         "env_file_encoding": "utf-8",
