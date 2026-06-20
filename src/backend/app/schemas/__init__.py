@@ -1,6 +1,15 @@
 from app.schemas.document import DocumentCreate, DocumentResponse, DocumentStatusResponse, ErrorResponse
 from app.schemas.knowledge_base import KnowledgeBaseCreate, KnowledgeBaseUpdate, KnowledgeBaseResponse, AddDocumentToKBRequest
 from app.schemas.chat import ChatRequest, ChatResponse, Reference, FeedbackRequest, ConversationResponse, MessageResponse
+from app.schemas.phase03 import (
+    TagCreate, TagUpdate, TagResponse, DocumentTagsRequest, DocumentTagsResponse,
+    VersionResponse, VersionListResponse, VersionDetailResponse,
+    DocumentStats, KnowledgeBaseStats, TopQuestion, QuestionStats, ParsingStats, DashboardStats,
+    BatchCreateResponse, BatchStatusResponse, BatchItemResult, BatchResultsResponse,
+    RewriteRequest, RewriteResponse,
+    FeedbackByKB, RecentNotUseful, FeedbackReport,
+    ChatHistorySearchParams,
+)
 
 __all__ = [
     "DocumentCreate",
@@ -17,4 +26,28 @@ __all__ = [
     "FeedbackRequest",
     "ConversationResponse",
     "MessageResponse",
+    "TagCreate",
+    "TagUpdate",
+    "TagResponse",
+    "DocumentTagsRequest",
+    "DocumentTagsResponse",
+    "VersionResponse",
+    "VersionListResponse",
+    "VersionDetailResponse",
+    "DocumentStats",
+    "KnowledgeBaseStats",
+    "TopQuestion",
+    "QuestionStats",
+    "ParsingStats",
+    "DashboardStats",
+    "BatchCreateResponse",
+    "BatchStatusResponse",
+    "BatchItemResult",
+    "BatchResultsResponse",
+    "RewriteRequest",
+    "RewriteResponse",
+    "FeedbackByKB",
+    "RecentNotUseful",
+    "FeedbackReport",
+    "ChatHistorySearchParams",
 ]
