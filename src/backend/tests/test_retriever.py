@@ -11,6 +11,7 @@ def test_rrf_fusion():
     retriever.RRF_K = 60
     retriever.VECTOR_WEIGHT = 0.7
     retriever.BM25_WEIGHT = 0.3
+    retriever.GRAPH_WEIGHT = 0.15
     vector_results = [{"chunk_id": "a", "score": 0.9, "content": "文本A"},
                       {"chunk_id": "b", "score": 0.7, "content": "文本B"}]
     bm25_results = [{"chunk_id": "b", "score": 2.1, "content": "文本B"},
@@ -25,6 +26,7 @@ def test_rrf_ranking():
     retriever.RRF_K = 60
     retriever.VECTOR_WEIGHT = 0.7
     retriever.BM25_WEIGHT = 0.3
+    retriever.GRAPH_WEIGHT = 0.15
     vector_results = [{"chunk_id": "a", "score": 0.99, "content": "匹配A"}]
     bm25_results = [{"chunk_id": "b", "score": 3.0, "content": "匹配B"}]
     merged = retriever._rrf_fuse(vector_results, bm25_results, top_k=2)
@@ -43,6 +45,7 @@ async def test_retrieve_calls_both_paths():
         retriever.RRF_K = 60
         retriever.VECTOR_WEIGHT = 0.7
         retriever.BM25_WEIGHT = 0.3
+        retriever.GRAPH_WEIGHT = 0.15
         retriever.TOP_K_PER_METHOD = 20
         retriever.FINAL_TOP_K = 5
         results = await retriever.retrieve("测试查询")

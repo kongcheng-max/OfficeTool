@@ -64,9 +64,9 @@ async def list_entities(
         if type:
             records = [r for r in records if r.get("type") == type]
 
-        return [{"name": r["name"], "type": r["type"], "doc_count": r.get("doc_count", 0)} for r in records]
+        return {"entities": [{"name": r["name"], "type": r["type"], "doc_count": r.get("doc_count", 0)} for r in records]}
     except Exception:
-        return []
+        return {"entities": []}
 
 
 @router.get("/documents/{doc_id}/entities")

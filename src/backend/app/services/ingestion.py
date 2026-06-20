@@ -162,11 +162,9 @@ class IngestionService:
                                 if kb and kb.entity_types:
                                     for t in kb.entity_types:
                                         all_types.add(t)
-                            entity_types = list(all_types) if all_types else [
-                                "person", "organization", "date", "amount", "document_id"
-                            ]
+                            entity_types = list(all_types) if all_types else settings.default_entity_types
                         else:
-                            entity_types = ["person", "organization", "date", "amount", "document_id"]
+                            entity_types = settings.default_entity_types
 
                         extractor = EntityExtractor()
                         extraction_result = await extractor.extract(text, entity_types)
@@ -181,7 +179,7 @@ class IngestionService:
                             "Graph extraction failed for document %s — continuing", document_id,
                         )
 
-                document.progress = 55
+                document.progress = 65
                 await session.commit()
 
                 # 5. Embed the chunks
@@ -205,7 +203,7 @@ class IngestionService:
                     await session.commit()
                     return
 
-                document.progress = 70
+                document.progress = 80
                 await session.commit()
 
                 # 6. Look up KB associations

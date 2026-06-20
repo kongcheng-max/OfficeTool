@@ -81,6 +81,11 @@ class Settings(BaseSettings):
     retrieval_graph_weight: float = 0.15
     graph_top_k: int = 5
 
+    # ===== Phase 03 Round 2 — Knowledge Graph (cont.) =====
+    @property
+    def default_entity_types(self) -> list[str]:
+        return ["person", "organization", "date", "amount", "document_id"]
+
     model_config = {
         "env_file": ".env",
         "env_file_encoding": "utf-8",

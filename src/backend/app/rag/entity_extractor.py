@@ -46,14 +46,16 @@ class EntityExtractor:
         Returns ``{"entities": [...], "relations": [...]}`` on success,
         or empty lists on any failure.
         """
+        from app.config import settings
         types_str = "、".join(entity_types) if entity_types else (
-            "person、organization、date、amount、document_id"
+            "、".join(settings.default_entity_types)
         )
         system_prompt = self.EXTRACT_PROMPT.format(entity_types=types_str)
 
         # Truncate long texts
         if len(text) > self.MAX_TEXT_LEN:
-            text = text[:self.MAX_TEXT_LEN - 1000] + "\n…(中间内容省略)…\n" + text[-1000:]
+            half = self.MAX_TEXT_LEN // 2
+            text = text[:half] + "\n…(中间内容省略)…\n" + text[-half:]
 
         prompt = f"文档文本：\n{text}"
 

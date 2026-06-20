@@ -2,6 +2,7 @@ import json
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -132,6 +133,48 @@ async def test_chat_completions_returns_sse(async_client: AsyncClient):
         # message_id is None in tests because async_session_factory
         # points to the production DB — the save fails gracefully.
         assert done_payload["message_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_chat_completions_with_graph_entity_types(
+    async_client: AsyncClient, async_session: AsyncSession,
+):
+    """Chat completions should pass entity_types from KB to retriever for graph retrieval."""
+    from app.models.knowledge_base import KnowledgeBase
+
+    # Create a KB with entity_types configured
+    kb = KnowledgeBase(name="graph-test-kb", entity_types=["person", "date"])
+    async_session.add(kb)
+    await async_session.commit()
+    await async_session.refresh(kb)
+
+    with _mock_all_rag() as (MockGen, mock_retriever):
+        mock_gen = MockGen.return_value
+        mock_gen.generate.return_value = _fake_async_stream(["答"])
+        mock_retriever.retrieve = AsyncMock(
+            return_value=[
+                {
+                    "chunk_id": "c1",
+                    "content": "graph result",
+                    "document_id": str(uuid4()),
+                    "score": 0.8,
+                }
+            ]
+        )
+
+        async with async_client.stream(
+            "POST", "/api/v1/chat/completions",
+            json={"question": "test graph query", "knowledge_base_id": str(kb.id)},
+        ) as resp:
+            assert resp.status_code == 200
+            async for _ in resp.aiter_bytes():
+                pass
+
+    # Verify retriever was called with KB's entity_types
+    call = mock_retriever.retrieve.call_args
+    assert call is not None, "retriever.retrieve was never called"
+    assert call.kwargs.get("entity_types") == ["person", "date"]
+    assert call.kwargs.get("graph_enabled") is True
 
 
 @pytest.mark.asyncio

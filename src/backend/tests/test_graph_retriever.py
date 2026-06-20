@@ -1,6 +1,8 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
+from app.config import settings
+
 
 @pytest.mark.asyncio
 async def test_retrieve_returns_documents():
@@ -29,7 +31,7 @@ async def test_retrieve_returns_documents():
     retriever = GraphRetriever(neo4j_client=mock_neo4j)
     results = await retriever.retrieve(
         "年假怎么算",
-        ["person", "organization", "date", "amount", "document_id"],
+        settings.default_entity_types,
         top_k=5,
     )
 

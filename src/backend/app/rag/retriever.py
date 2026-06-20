@@ -148,21 +148,26 @@ class Retriever:
         scores: dict[str, float] = {}
         content_map: dict[str, dict] = {}
 
+        total_weight = self.VECTOR_WEIGHT + self.BM25_WEIGHT + self.GRAPH_WEIGHT
+        w_vector = self.VECTOR_WEIGHT / total_weight
+        w_bm25 = self.BM25_WEIGHT / total_weight
+        w_graph = self.GRAPH_WEIGHT / total_weight
+
         for rank, r in enumerate(vector_results):
             cid = r["chunk_id"]
-            scores[cid] = self.VECTOR_WEIGHT / (self.RRF_K + rank + 1)
+            scores[cid] = w_vector / (self.RRF_K + rank + 1)
             content_map[cid] = r
 
         for rank, r in enumerate(bm25_results):
             cid = r["chunk_id"]
-            score_add = self.BM25_WEIGHT / (self.RRF_K + rank + 1)
+            score_add = w_bm25 / (self.RRF_K + rank + 1)
             scores[cid] = scores.get(cid, 0) + score_add
             if cid not in content_map:
                 content_map[cid] = r
 
         for rank, r in enumerate(graph_results):
             cid = r["chunk_id"]
-            score_add = self.GRAPH_WEIGHT / (self.RRF_K + rank + 1)
+            score_add = w_graph / (self.RRF_K + rank + 1)
             scores[cid] = scores.get(cid, 0) + score_add
             if cid not in content_map:
                 content_map[cid] = r

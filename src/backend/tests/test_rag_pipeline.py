@@ -24,6 +24,7 @@ def test_retriever_rrf_with_empty_results():
     retriever.RRF_K = 60
     retriever.VECTOR_WEIGHT = 0.7
     retriever.BM25_WEIGHT = 0.3
+    retriever.GRAPH_WEIGHT = 0.15
     result = retriever._rrf_fuse([], [], top_k=5)
     assert result == []
 
@@ -34,6 +35,7 @@ def test_retriever_rrf_dedup():
     retriever.RRF_K = 60
     retriever.VECTOR_WEIGHT = 0.7
     retriever.BM25_WEIGHT = 0.3
+    retriever.GRAPH_WEIGHT = 0.15
     vector = [{"chunk_id": "c1", "score": 0.95, "content": "A"}]
     bm25 = [{"chunk_id": "c1", "score": 2.0, "content": "A"}]
     result = retriever._rrf_fuse(vector, bm25, top_k=5)

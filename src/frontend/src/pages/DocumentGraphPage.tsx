@@ -13,6 +13,7 @@ export default function DocumentGraphPage() {
       <div className="flex items-center gap-4">
         <button
           onClick={() => navigate(-1)}
+          aria-label="返回上一页"
           className="flex items-center gap-1 text-sm text-blue-600 hover:underline"
         >
           <ArrowLeft size={16} />

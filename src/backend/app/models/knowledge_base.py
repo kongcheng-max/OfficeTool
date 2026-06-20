@@ -6,6 +6,7 @@ from sqlalchemy import DateTime, ForeignKey, JSON, String, Text, Uuid, UniqueCon
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.config import settings
 
 if TYPE_CHECKING:
     from app.models.document import Document
@@ -19,7 +20,7 @@ class KnowledgeBase(Base):
     description: Mapped[str | None] = mapped_column(Text, server_default="", nullable=True)
     entity_types: Mapped[list | None] = mapped_column(
         JSON, nullable=True,
-        default=lambda: ["person", "organization", "date", "amount", "document_id"],
+        default=lambda: settings.default_entity_types,
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

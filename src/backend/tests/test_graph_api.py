@@ -47,8 +47,11 @@ async def test_graph_entities(async_client: AsyncClient):
         resp = await async_client.get("/api/v1/graph/entities")
         assert resp.status_code == 200
         data = resp.json()
-        assert isinstance(data, list)
-        assert len(data) == 2
+        assert isinstance(data, dict)
+        assert "entities" in data
+        entities = data["entities"]
+        assert isinstance(entities, list)
+        assert len(entities) == 2
     finally:
         app.dependency_overrides.pop(get_neo4j, None)
 

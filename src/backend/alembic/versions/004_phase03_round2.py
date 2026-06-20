@@ -18,6 +18,7 @@ def upgrade() -> None:
     op.add_column(
         "knowledge_bases",
         sa.Column("entity_types", sa.JSON(), nullable=True,
+                  # Default entity_types — source of truth: settings.default_entity_types
                   server_default=sa.text("""'["person","organization","date","amount","document_id"]'""")),
     )
 

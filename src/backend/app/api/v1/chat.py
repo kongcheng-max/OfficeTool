@@ -39,20 +39,27 @@ def _rrf_fuse_dual_path(
 ) -> list[dict]:
     """Reciprocal Rank Fusion across two ranked retrieval lists.
 
-    ``score(chunk) = sum(1 / (k + rank_i(chunk)))`` for each list *i*.
-    Chunks appearing in both lists get higher combined scores.
+    Uses config-driven weights: vector_weight for original query (results_a),
+    bm25_weight for rewritten query (results_b). Weights are normalized so
+    they sum to 1.0.
     """
+    from app.config import settings as _settings
+
+    total_weight = _settings.retrieval_vector_weight + _settings.retrieval_bm25_weight
+    weight_a = _settings.retrieval_vector_weight / total_weight
+    weight_b = _settings.retrieval_bm25_weight / total_weight
+
     scores: dict[str, float] = {}
     content_map: dict[str, dict] = {}
 
     for rank, r in enumerate(results_a):
         cid = r["chunk_id"]
-        scores[cid] = 1.0 / (k + rank + 1)
+        scores[cid] = weight_a / (k + rank + 1)
         content_map[cid] = r
 
     for rank, r in enumerate(results_b):
         cid = r["chunk_id"]
-        score_add = 1.0 / (k + rank + 1)
+        score_add = weight_b / (k + rank + 1)
         scores[cid] = scores.get(cid, 0.0) + score_add
         if cid not in content_map:
             content_map[cid] = r
