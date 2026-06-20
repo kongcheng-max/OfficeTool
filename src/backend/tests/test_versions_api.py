@@ -15,7 +15,7 @@ async def test_list_versions_empty(async_client: AsyncClient):
     assert data["current_version"] == 0
 
 
-@pytest.mark.skip(reason="Requires HuggingFace model download — environment SSL certificate issue prevents embedder init")
+@pytest.mark.skip(reason="Background ingestion creates separate DB session — conflicts with async test concurrency")
 @pytest.mark.asyncio
 async def test_version_created_on_ingestion(async_client: AsyncClient):
     """After uploading a text file, ingestion creates version 1."""
@@ -30,7 +30,7 @@ async def test_version_created_on_ingestion(async_client: AsyncClient):
     assert data["current_version"] >= 1
 
 
-@pytest.mark.skip(reason="Requires HuggingFace model download — environment SSL certificate issue prevents embedder init")
+@pytest.mark.skip(reason="Background ingestion creates separate DB session — conflicts with async test concurrency")
 @pytest.mark.asyncio
 async def test_get_version_detail(async_client: AsyncClient):
     resp = await async_client.post("/api/v1/documents/upload", files={"file": ("detail.txt", b"Detailed content for version checking", "text/plain")})
@@ -54,7 +54,7 @@ async def test_nonexistent_document_404(async_client: AsyncClient):
     assert resp.status_code == 404
 
 
-@pytest.mark.skip(reason="Requires HuggingFace model download — environment SSL certificate issue prevents embedder init")
+@pytest.mark.skip(reason="Background ingestion creates separate DB session — conflicts with async test concurrency")
 @pytest.mark.asyncio
 async def test_restore_version(async_client: AsyncClient):
     """Restoring a version creates a new version with the same content."""

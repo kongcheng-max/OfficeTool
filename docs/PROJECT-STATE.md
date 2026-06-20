@@ -314,20 +314,21 @@ task-brief → implementer(haiku) → review-package → reviewer(haiku) → led
 
 | 问题 | 严重度 | 状态 |
 |------|--------|------|
-| FlagEmbedding 模型下载 — HuggingFace 需外网（容器内不可用） | 🟡 变通 | 3 个测试 skip；模型可预下载挂载 |
+| 版本测试 3 个 skip — ingestion 后台任务与测试 session 异步并发冲突 | 🟡 需重构 | 非模型问题，需独立 DB session 管理 |
 | pymilvus 3.0.0 安装 (spec 要求 >=2.4.0) — ORM API 仍兼容 | 🟢 无害 | 后续观察 |
 
-### 2026-06-20 Docker 部署迁移修复记录
+### 2026-06-20 Docker 部署修复记录
 
-在首次 Docker 部署时发现并修复了 2 个迁移 bug：
-1. **迁移 1 (60cecd3ef206)**: `create_table` 中 `index=True` 与 `create_index` 重复 — 移除冗余 create_index
-2. **迁移 2 (828dc328d61a)**: revision ID `002_add_knowledge_base_conversation` 超过 32 字符限制 — 改为文件名校验和
+| # | 问题 | 修复 |
+|---|------|------|
+| 1 | 迁移索引重复 — `index=True` + `create_index` | 移除冗余 create_index |
+| 2 | revision ID 超 varchar(32) | 改为 12 字符文件名校验和 |
+| 3 | 前端 dist 未挂载 — 容器重建后丢失 | 挂载 `../src/frontend/dist:/usr/share/nginx/html:ro` |
+| 4 | FlagEmbedding 模型 — 容器内无法访问 HF | 宿主机预下载 1.3GB 模型，挂载 `.models:/models` |
 
 ---
 
 ## 10. 下一步操作
 
 1. **Phase 03 Round 2:** 需要新基础设施 (Redis → 任务队列, Neo4j → 知识图谱)
-2. **可选优化:** kb_id 过滤器实现、批量状态细化、版本 diff 视图
-3. **FlagEmbedding 模型预下载:** 将 BGE 模型下载到本地 volume 挂载入容器
-4. **前端验证:** 验证 Nginx → FastAPI 代理 + React SPA 页面
+2. **可选优化:** kb_id 过滤器实现、批量状态细化、版本 diff 视图、ingestion 异步测试隔离
