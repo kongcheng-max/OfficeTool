@@ -1,4 +1,6 @@
+import asyncio
 import io
+import logging
 import uuid
 from datetime import datetime, timezone
 
@@ -7,12 +9,36 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.core.database import get_async_session
+from app.core.database import async_session_factory, get_async_session
 from app.core.storage import StorageService, get_storage
 from app.models.document import Document
 from app.schemas.document import DocumentCreate, DocumentResponse, DocumentStatusResponse
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
+
+async def _ingest_document(
+    document_id: uuid.UUID,
+    storage_service: StorageService,
+) -> None:
+    """Background task: run the full ingestion pipeline for a document.
+
+    Creates its own DB session via ``async_session_factory`` so that it is
+    not tied to the request lifecycle.
+    """
+    from app.services.ingestion import IngestionService
+
+    try:
+        service = IngestionService()
+        await service.process_document(
+            document_id=document_id,
+            storage_service=storage_service,
+            session_factory=async_session_factory,
+        )
+    except Exception:
+        logger.exception("Background ingestion failed for document %s", document_id)
+
 
 ALLOWED_EXTENSIONS = {
     ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
@@ -84,6 +110,12 @@ async def upload_document(
     )
     session.add(document)
     await session.flush()
+
+    # Commit so the background ingestion task can see the document
+    await session.commit()
+
+    # Launch ingestion as a background task (fire-and-forget)
+    asyncio.create_task(_ingest_document(doc_id, storage_service=storage))
 
     return DocumentCreate(
         document_id=doc_id,
