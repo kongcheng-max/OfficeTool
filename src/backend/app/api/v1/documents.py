@@ -91,3 +91,44 @@ async def upload_document(
         status=document.status,
         created_at=now,
     )
+
+
+@router.get("/{document_id}", response_model=DocumentResponse)
+async def get_document(
+    document_id: uuid.UUID,
+    session: AsyncSession = Depends(get_async_session),
+):
+    """获取文档详情"""
+    document = await session.get(Document, document_id)
+    if document is None:
+        raise HTTPException(
+            status_code=404, detail={"error": "NOT_FOUND", "message": "文档不存在"}
+        )
+    return DocumentResponse.model_validate(document)
+
+
+@router.get("/{document_id}/status", response_model=DocumentStatusResponse)
+async def get_document_status(
+    document_id: uuid.UUID,
+    session: AsyncSession = Depends(get_async_session),
+):
+    """获取文档解析状态"""
+    document = await session.get(Document, document_id)
+    if document is None:
+        raise HTTPException(
+            status_code=404, detail={"error": "NOT_FOUND", "message": "文档不存在"}
+        )
+
+    result = None
+    if document.status == "completed":
+        result = {
+            "markdown_url": f"/api/v1/documents/{document_id}/content.md",
+            "json_url": f"/api/v1/documents/{document_id}/content.json",
+        }
+
+    return DocumentStatusResponse(
+        id=document.id,
+        status=document.status,
+        progress=document.progress,
+        result=result,
+    )
