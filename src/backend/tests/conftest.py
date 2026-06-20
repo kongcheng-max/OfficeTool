@@ -23,8 +23,11 @@ class MockStorageService:
     async def upload_file(self, data: BytesIO, path: str, size: int) -> None:
         self._files[path] = data.read()
 
-    def get_file(self, path: str) -> bytes | None:
-        return self._files.get(path)
+    async def get_file(self, path: str) -> bytes:
+        data = self._files.get(path)
+        if data is None:
+            raise FileNotFoundError(f"Object not found in mock storage: {path}")
+        return data
 
 
 @pytest.fixture(scope="session")
