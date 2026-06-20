@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.database import get_async_session
 from app.models.version import DocumentVersion
 from app.models.document import Document
@@ -23,7 +24,7 @@ async def list_versions(doc_id: uuid.UUID, session: AsyncSession = Depends(get_a
         .order_by(DocumentVersion.version_num.desc())
     )
     versions = result.scalars().all()
-    current = max((v.version_num for v in versions), default=0)
+    current = versions[0].version_num if versions else 0
     return VersionListResponse(
         versions=[
             VersionResponse(
@@ -65,7 +66,6 @@ async def restore_version(doc_id: uuid.UUID, version_id: uuid.UUID, session: Asy
     session.add(new_ver)
     await session.flush()
     # Enforce max versions limit
-    from app.config import settings
     all_vers = await session.execute(
         select(DocumentVersion)
         .where(DocumentVersion.document_id == doc_id)
@@ -74,5 +74,4 @@ async def restore_version(doc_id: uuid.UUID, version_id: uuid.UUID, session: Asy
     )
     for v in all_vers.scalars():
         await session.delete(v)
-    await session.flush()
     return VersionDetailResponse.model_validate(new_ver)
