@@ -83,6 +83,7 @@ from app.api.v1.documents import router as document_router  # noqa: E402
 from app.api.v1.knowledge_bases import router as kb_router  # noqa: E402
 from app.api.v1.tags import router as tags_router  # noqa: E402
 from app.api.v1.versions import router as versions_router  # noqa: E402
+from app.api.v1.dashboard import router as dashboard_router  # noqa: E402
 
 app.include_router(health_router)
 app.include_router(chat_router)
@@ -90,3 +91,4 @@ app.include_router(document_router)
 app.include_router(kb_router)
 app.include_router(tags_router)
 app.include_router(versions_router)
+app.include_router(dashboard_router)
