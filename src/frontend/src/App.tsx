@@ -4,13 +4,17 @@ import UploadPage from '@/pages/UploadPage'
 import DocumentListPage from '@/pages/DocumentListPage'
 import KnowledgeBasePage from '@/pages/KnowledgeBasePage'
 import ChatPage from '@/pages/ChatPage'
+import DashboardPage from '@/pages/DashboardPage'
+import BatchUploadPage from '@/pages/BatchUploadPage'
 
 export default function App() {
   return (
     <Routes>
       <Route element={<MainLayout />}>
-        <Route path="/" element={<Navigate to="/upload" replace />} />
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/upload" element={<UploadPage />} />
+        <Route path="/batch-upload" element={<BatchUploadPage />} />
         <Route path="/documents" element={<DocumentListPage />} />
         <Route path="/knowledge-bases" element={<KnowledgeBasePage />} />
         <Route path="/chat" element={<ChatPage />} />

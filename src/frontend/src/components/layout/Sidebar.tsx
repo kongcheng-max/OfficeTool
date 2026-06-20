@@ -1,8 +1,17 @@
 import { NavLink } from 'react-router-dom'
-import { Upload, FileText, BookOpen, MessageSquare } from 'lucide-react'
+import {
+  Upload,
+  FileText,
+  BookOpen,
+  MessageSquare,
+  LayoutDashboard,
+  Layers,
+} from 'lucide-react'
 
 const links = [
+  { to: '/dashboard', icon: LayoutDashboard, label: '仪表盘' },
   { to: '/upload', icon: Upload, label: '上传文档' },
+  { to: '/batch-upload', icon: Layers, label: '批量导入' },
   { to: '/documents', icon: FileText, label: '文档列表' },
   { to: '/knowledge-bases', icon: BookOpen, label: '知识库' },
   { to: '/chat', icon: MessageSquare, label: '智能问答' },

@@ -8,12 +8,14 @@ interface LocalMessage {
 export function useChat() {
   const [messages, setMessages] = useState<LocalMessage[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
+  const [rewrittenText, setRewrittenText] = useState<string | null>(null)
 
   const sendMessage = useCallback(async (question: string, kbId: string | null) => {
     const userMsg: LocalMessage = { id: crypto.randomUUID(), role: 'user', content: question, references: null }
     const assistantMsg: LocalMessage = { id: crypto.randomUUID(), role: 'assistant', content: '', references: null }
     setMessages(prev => [...prev, userMsg, assistantMsg])
     setIsStreaming(true)
+    setRewrittenText(null)
 
     try {
       const resp = await fetch('/api/v1/chat/completions', {
@@ -26,6 +28,7 @@ export function useChat() {
       if (!reader) return
       const decoder = new TextDecoder()
       let buffer = ''
+      let currentEvent = ''
 
       while (true) {
         const { done, value } = await reader.read()
@@ -35,12 +38,26 @@ export function useChat() {
         buffer = lines.pop() || ''
 
         for (const line of lines) {
+          if (line.startsWith('event: ')) {
+            currentEvent = line.slice(7)
+            continue
+          }
           if (line.startsWith('data: ')) {
             const data = line.slice(6)
+            if (currentEvent === 'rewritten') {
+              try {
+                const parsed = JSON.parse(data) as { rewritten: string }
+                setRewrittenText(parsed.rewritten)
+              } catch {
+                // ignore parse errors
+              }
+              currentEvent = ''
+              continue
+            }
             if (line.startsWith('data: {"text"')) {
-              try { assistantMsg.content += JSON.parse(data).text } catch {}
+              try { assistantMsg.content += (JSON.parse(data) as { text: string }).text } catch {}
             } else if (line.startsWith('data: [')) {
-              try { assistantMsg.references = JSON.parse(data) } catch {}
+              try { assistantMsg.references = JSON.parse(data) as Reference[] } catch {}
             }
           }
         }
@@ -54,5 +71,5 @@ export function useChat() {
     }
   }, [])
 
-  return { messages, sendMessage, isStreaming }
+  return { messages, sendMessage, isStreaming, rewrittenText }
 }

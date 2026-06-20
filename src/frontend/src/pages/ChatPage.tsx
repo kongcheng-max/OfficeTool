@@ -7,7 +7,7 @@ import ChatInput from '@/components/chat/ChatInput'
 export default function ChatPage() {
   const { data: kbs } = useKnowledgeBases()
   const [selectedKbId, setSelectedKbId] = useState<string | null>(null)
-  const { messages, sendMessage, isStreaming } = useChat()
+  const { messages, sendMessage, isStreaming, rewrittenText } = useChat()
 
   return (
     <div className="flex flex-col h-[calc(100vh-6rem)]">
@@ -27,8 +27,21 @@ export default function ChatPage() {
             <p className="text-sm">选择知识库范围，输入问题获取基于文档的答案</p>
           </div>
         )}
-        {messages.map(msg => (
-          <ChatBubble key={msg.id} role={msg.role} content={msg.content} references={msg.references} />
+        {messages.map((msg, idx) => (
+          <div key={msg.id}>
+            {rewrittenText &&
+              msg.role === 'assistant' &&
+              idx === messages.length - 1 && (
+                <div className="text-xs text-gray-400 italic mb-2 ml-4">
+                  已改写查询：{rewrittenText}
+                </div>
+              )}
+            <ChatBubble
+              role={msg.role}
+              content={msg.content}
+              references={msg.references}
+            />
+          </div>
         ))}
         {isStreaming && <div className="text-sm text-gray-400">AI 正在思考...</div>}
       </div>
