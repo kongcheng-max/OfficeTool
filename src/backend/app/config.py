@@ -34,10 +34,36 @@ class Settings(BaseSettings):
     # Milvus
     milvus_host: str = "milvus-standalone"
     milvus_port: int = 19530
+    milvus_collection: str = "documents"
 
     # RAGFlow
     ragflow_api_url: str = "http://ragflow-server:9380"
     ragflow_api_key: str = ""
+
+    # ===== Phase 02 =====
+
+    # Ollama (Windows host)
+    ollama_base_url: str = "http://host.docker.internal:11434"
+    ollama_model: str = "qwen2.5:latest"
+    ollama_temperature: float = 0.1
+    ollama_max_tokens: int = 2048
+
+    # Embedding (BGE-large-zh)
+    embedding_model: str = "BAAI/bge-large-zh-v1.5"
+    embedding_dimension: int = 1024
+    embedding_device: str = "cpu"
+    embedding_use_fp16: bool = True
+
+    # Chunking
+    chunk_size: int = 512
+    chunk_overlap: int = 64
+
+    # Retrieval
+    retrieval_top_k: int = 5
+    retrieval_rrf_k: int = 60
+    retrieval_vector_weight: float = 0.7
+    retrieval_bm25_weight: float = 0.3
+    retrieval_top_k_per_method: int = 20
 
     model_config = {
         "env_file": ".env",
