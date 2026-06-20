@@ -3,6 +3,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -93,6 +94,16 @@ async def upload_document(
     )
 
 
+@router.get("", response_model=list[DocumentResponse])
+async def list_documents(session: AsyncSession = Depends(get_async_session)):
+    """List all documents ordered by creation date (newest first)."""
+    result = await session.execute(
+        select(Document).order_by(Document.created_at.desc())
+    )
+    docs = result.scalars().all()
+    return [DocumentResponse.model_validate(d) for d in docs]
+
+
 @router.get("/{document_id}", response_model=DocumentResponse)
 async def get_document(
     document_id: uuid.UUID,
@@ -132,3 +143,24 @@ async def get_document_status(
         progress=document.progress,
         result=result,
     )
+
+
+@router.delete("/{document_id}", status_code=204)
+async def delete_document(
+    document_id: uuid.UUID,
+    session: AsyncSession = Depends(get_async_session),
+    storage: StorageService = Depends(get_storage),
+):
+    """Delete a document and its MinIO object."""
+    document = await session.get(Document, document_id)
+    if document is None:
+        raise HTTPException(
+            status_code=404, detail={"error": "NOT_FOUND", "message": "文档不存在"}
+        )
+    # Delete from MinIO (best-effort)
+    try:
+        await storage.delete_file(document.minio_path)
+    except Exception:
+        pass
+    await session.delete(document)
+    await session.flush()

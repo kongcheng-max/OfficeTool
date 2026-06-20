@@ -70,6 +70,16 @@ class StorageService:
             response.close()
             response.release_conn()
 
+    async def delete_file(self, object_name: str) -> None:
+        """Delete an object from MinIO."""
+        import asyncio
+
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(
+            None,
+            lambda: self._client.remove_object(self._bucket, object_name),
+        )
+
 
 # ---------------------------------------------------------------------------
 # Global singleton (initialised by the FastAPI lifespan handler in Task 12)
