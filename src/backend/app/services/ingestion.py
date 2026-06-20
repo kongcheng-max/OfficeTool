@@ -10,10 +10,12 @@ from app.core.milvus import MilvusManager
 from app.core.storage import StorageService
 from app.models.chunk import Chunk
 from app.models.document import Document
-from app.models.knowledge_base import KnowledgeBaseDocument
+from app.models.knowledge_base import KnowledgeBase, KnowledgeBaseDocument
 from app.models.version import DocumentVersion
 from app.rag.chunker import Chunker
 from app.rag.embedder import Embedder
+from app.rag.entity_extractor import EntityExtractor
+from app.rag.graph_writer import GraphWriter
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +140,48 @@ class IngestionService:
                     )
 
                 document.progress = 50
+                await session.commit()
+
+                # 4.5 Graph extraction (entity + relation)
+                if settings.graph_enabled and settings.graph_extraction_enabled:
+                    try:
+                        # Look up KB associations for entity types
+                        kb_result = await session.execute(
+                            select(KnowledgeBaseDocument).where(
+                                KnowledgeBaseDocument.document_id == document_id
+                            )
+                        )
+                        kb_assocs_for_graph = kb_result.scalars().all()
+                        graph_kb_ids = [kb.knowledge_base_id for kb in kb_assocs_for_graph]
+
+                        entity_types: list[str] = []
+                        if graph_kb_ids:
+                            all_types: set[str] = set()
+                            for kb_id in graph_kb_ids:
+                                kb = await session.get(KnowledgeBase, kb_id)
+                                if kb and kb.entity_types:
+                                    for t in kb.entity_types:
+                                        all_types.add(t)
+                            entity_types = list(all_types) if all_types else [
+                                "person", "organization", "date", "amount", "document_id"
+                            ]
+                        else:
+                            entity_types = ["person", "organization", "date", "amount", "document_id"]
+
+                        extractor = EntityExtractor()
+                        extraction_result = await extractor.extract(text, entity_types)
+                        if extraction_result["entities"] or extraction_result["relations"]:
+                            writer = GraphWriter()
+                            await writer.save(
+                                str(document_id), document.filename,
+                                extraction_result["entities"], extraction_result["relations"],
+                            )
+                    except Exception:
+                        logger.exception(
+                            "Graph extraction failed for document %s — continuing", document_id,
+                        )
+
+                document.progress = 55
                 await session.commit()
 
                 # 5. Embed the chunks
