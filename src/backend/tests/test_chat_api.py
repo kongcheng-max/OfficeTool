@@ -5,6 +5,9 @@ from httpx import AsyncClient
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+from app.main import app
+from app.core.dependencies import get_retriever
+
 
 async def _fake_async_stream(items: list[str]):
     """Helper: an actual async generator that yields items one by one."""
@@ -38,18 +41,30 @@ def _parse_sse_events(body: str) -> list[tuple[str, object]]:
     return events
 
 
-# --- helper: apply all four RAG mocks, return the mocks for further configuration ---
-def _mock_all_rag():
-    """Context-manager stack that patches all four RAG component classes.
+from contextlib import contextmanager
 
-    Returns a tuple of the four MagicMock classes so callers can configure
-    ``return_value`` on them before entering the context.
+
+# --- helper: apply RAG mocks, return the mocks for further configuration ---
+@contextmanager
+def _mock_all_rag():
+    """Context manager that mocks RAG dependencies for chat API tests.
+
+    Patches ``Generator`` (per-request class in chat.py) and overrides
+    ``get_retriever`` via ``app.dependency_overrides`` (since FastAPI
+    captures the dependency reference at decoration time).
+
+    Yields ``(MockGen, mock_retriever)`` so callers can configure
+    ``return_value`` before making requests.
     """
-    p_gen = patch("app.api.v1.chat.Generator")
-    p_emb = patch("app.api.v1.chat.Embedder")
-    p_mil = patch("app.api.v1.chat.MilvusManager")
-    p_ret = patch("app.api.v1.chat.Retriever")
-    return p_gen, p_emb, p_mil, p_ret
+    mock_retriever = AsyncMock()
+    mock_retriever.retrieve = AsyncMock(return_value=[])
+
+    app.dependency_overrides[get_retriever] = lambda: mock_retriever
+
+    with patch("app.api.v1.chat.Generator") as MockGen:
+        yield MockGen, mock_retriever
+
+    app.dependency_overrides.pop(get_retriever, None)
 
 
 # ===================================================================
@@ -61,16 +76,13 @@ def _mock_all_rag():
 async def test_chat_completions_returns_sse(async_client: AsyncClient):
     """POST /api/v1/chat/completions returns text/event-stream with
     expected ``chunk``, ``references``, and ``done`` events."""
-    p_gen, p_emb, p_mil, p_ret = _mock_all_rag()
-
-    with p_gen as MockGen, p_emb as MockEmb, p_mil as MockMilvus, p_ret as MockRet:
+    with _mock_all_rag() as (MockGen, mock_retriever):
         # -- Generator returns a proper async generator --
         mock_gen = MockGen.return_value
         mock_gen.generate.return_value = _fake_async_stream(["答", "案"])
 
         # -- Retriever returns synthetic context --
-        mock_ret = MockRet.return_value
-        mock_ret.retrieve = AsyncMock(
+        mock_retriever.retrieve = AsyncMock(
             return_value=[
                 {
                     "document_name": "doc1.txt",
@@ -144,13 +156,10 @@ async def test_chat_history(async_client: AsyncClient):
 async def test_chat_messages_endpoint(async_client: AsyncClient):
     """GET /api/v1/chat/history/{conv_id}/messages returns messages
     for a conversation that was just created via a completion."""
-    p_gen, p_emb, p_mil, p_ret = _mock_all_rag()
-
-    with p_gen as MockGen, p_emb as MockEmb, p_mil as MockMilvus, p_ret as MockRet:
+    with _mock_all_rag() as (MockGen, mock_retriever):
         mock_gen = MockGen.return_value
         mock_gen.generate.return_value = _fake_async_stream(["答"])
-        mock_ret = MockRet.return_value
-        mock_ret.retrieve = AsyncMock(return_value=[])
+        mock_retriever.retrieve = AsyncMock(return_value=[])
 
         # 1. Create a conversation via the completions endpoint
         resp = await async_client.post(
@@ -185,13 +194,10 @@ async def test_chat_messages_endpoint(async_client: AsyncClient):
 async def test_chat_completions_reuses_conversation(async_client: AsyncClient):
     """Passing an existing conversation_id reuses the conversation
     instead of creating a new one."""
-    p_gen, p_emb, p_mil, p_ret = _mock_all_rag()
-
-    with p_gen as MockGen, p_emb as MockEmb, p_mil as MockMilvus, p_ret as MockRet:
+    with _mock_all_rag() as (MockGen, mock_retriever):
         mock_gen = MockGen.return_value
         mock_gen.generate.return_value = _fake_async_stream(["答"])
-        mock_ret = MockRet.return_value
-        mock_ret.retrieve = AsyncMock(return_value=[])
+        mock_retriever.retrieve = AsyncMock(return_value=[])
 
         kb_id = str(uuid4())
 

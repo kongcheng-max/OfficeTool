@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import async_session_factory, get_async_session
+from app.core.dependencies import get_retriever
 from app.models.conversation import Conversation, Message
 from app.schemas.chat import (
     ChatRequest,
@@ -18,26 +19,22 @@ from app.schemas.chat import (
 
 logger = logging.getLogger(__name__)
 
-# RAG components are heavy imports (FlagEmbedding, Milvus SDK).
-# Make them optional so the module loads even in environments where
-# those packages are not installed.  Tests mock the module-level names.
+# Generator is lightweight (wraps OllamaClient) — constructed per-request.
+# Heavy RAG components (Embedder, MilvusManager, Retriever) are wired
+# via FastAPI lifespan + dependency injection in app.main.
 try:
     from app.rag.generator import Generator  # noqa: F401
-    from app.rag.retriever import Retriever  # noqa: F401
-    from app.rag.embedder import Embedder  # noqa: F401
-    from app.core.milvus import MilvusManager  # noqa: F401
 except ImportError:
     Generator = None  # type: ignore[assignment,misc]
-    Retriever = None  # type: ignore[assignment,misc]
-    Embedder = None  # type: ignore[assignment,misc]
-    MilvusManager = None  # type: ignore[assignment,misc]
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 
 
 @router.post("/completions")
 async def chat_completions(
-    body: ChatRequest, session: AsyncSession = Depends(get_async_session)
+    body: ChatRequest,
+    session: AsyncSession = Depends(get_async_session),
+    retriever=Depends(get_retriever),
 ):
     # Create or reuse conversation
     conv_id = body.conversation_id
@@ -49,27 +46,18 @@ async def chat_completions(
         await session.flush()
         conv_id = conv.id
 
-    # Always construct the Generator outside the try block so it is
-    # available in event_stream even when retrieval fails.
+    # Generator is lightweight — constructed per-request
     generator = Generator()
 
-    # Build RAG retrieval pipeline (simplified — retriever wired properly in Task 14)
+    # Retrieve context via shared RAG pipeline (initialised at startup)
     try:
-        embedder = Embedder()
-        milvus = MilvusManager()
-        retriever = Retriever(
-            embedder=embedder, milvus_client=milvus, pg_session_factory=async_session_factory
-        )
-
         context = await retriever.retrieve(
             body.question,
             knowledge_base_id=body.knowledge_base_id,
             top_k=body.top_k,
         )
     except Exception:
-        logger.exception(
-            "Failed to construct RAG retrieval pipeline; proceeding with empty context"
-        )
+        logger.exception("RAG retrieval failed; proceeding with empty context")
         context = []
 
     # Store user message

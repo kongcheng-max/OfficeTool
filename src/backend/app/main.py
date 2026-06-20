@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -8,6 +9,9 @@ from app.config import settings
 from app.core import storage as storage_module
 from app.core.storage import StorageService
 from app.core.milvus import MilvusManager
+from app.core.database import async_session_factory
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -21,10 +25,30 @@ async def lifespan(application: FastAPI):
         milvus = MilvusManager()
         await milvus.ensure_collection(settings.milvus_collection, settings.embedding_dimension)
     except Exception:
-        pass  # Milvus not available — non-blocking for dev/test
+        logger.warning("Milvus not available — collection may not exist", exc_info=True)
+
+    # Startup: initialise shared RAG components (heavy imports — optional for dev/test)
+    try:
+        from app.rag.embedder import Embedder
+        from app.rag.retriever import Retriever
+
+        application.state.embedder = Embedder()
+        application.state.rag_milvus = MilvusManager()
+        application.state.retriever = Retriever(
+            embedder=application.state.embedder,
+            milvus_client=application.state.rag_milvus,
+            pg_session_factory=async_session_factory,
+        )
+        logger.info("RAG components initialised on app.state")
+    except Exception:
+        logger.warning(
+            "Failed to initialise RAG components — they will be unavailable",
+            exc_info=True,
+        )
 
     yield
     # Shutdown: nothing to clean up
+
 
 
 app = FastAPI(
